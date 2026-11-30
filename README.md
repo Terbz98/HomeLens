@@ -175,6 +175,17 @@ python -m pipeline.train_zip_relative
 The results are written to [docs/zip_relative_evaluation.md](docs/zip_relative_evaluation.md). The
 model is saved to `models/real/zip_relative.joblib`. The app does not use it yet.
 
+A portable version uses only the house fields San Francisco's assessor also publishes (living area,
+lot, year built, bedrooms, bathrooms, stories) and is tested on San Francisco's sales. Run it after
+the San Francisco pipeline (`python -m pipeline.san_francisco --download`):
+
+```bash
+python -m pipeline.portable_zip_relative
+```
+
+The results, including why San Francisco is harder, are in
+[docs/portable_zip_relative_evaluation.md](docs/portable_zip_relative_evaluation.md).
+
 ### Demo mode (no downloads)
 
 Demo mode serves models trained on the small synthetic fixtures in `data/fixtures`. Every response
