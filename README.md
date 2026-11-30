@@ -23,7 +23,7 @@ different prices. Where a licensed street photo exists, the photo is analyzed to
 | Estimate | Seattle | San Francisco, Portland |
 |---|---|---|
 | Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Area-level: typical single-family home value near that spot (Zillow ZIP values) |
-| Rent, without furniture | Area-level: Zillow ZIP rent index, scaled to single-family homes | same |
+| Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | Area-level; house-price-based scenario in the San Francisco house-model preview when eligible |
 | Buy, with furniture | The number above plus the assumed resale value of one fixed furniture package | same |
 | Rent, with furniture | The number above plus a scenario amount per month | same |
 
@@ -122,6 +122,10 @@ By default the app uses the photo model whenever a photo is found and shows its 
 to the estimate. Set `HOMELENS_PHOTO_MODEL=auto` in `.env` to use it only when it lowered the error by
 at least 2% in training, or `off` to never use it. The full result is in
 [docs/evaluation.md](docs/evaluation.md) and [docs/model_card.md](docs/model_card.md).
+
+## Task 5: house-facing photo experiment
+
+See [docs/task5.md](docs/task5.md) for the paired raw/cropped evaluation and Harris figure.
 
 ## 3. Start the backend
 
@@ -263,8 +267,7 @@ It does not ask for `tabs`, `history`, `activeTab`, `storage` or access to all s
 
 ## Known limitations
 
-- San Francisco and Portland buy prices, and all rents, are area-level figures. Free per-house labels
-  were only available for Seattle.
+- Portland and default San Francisco purchase prices are area-level figures. House-specific rent uses a local rent-to-price ratio when a house-specific purchase estimate uses building information; it is not validated on individual rent contracts.
 - Location alone is a weak predictor of one house's price. In Seattle the county house record fixes
   most of that (median error 9.2% instead of 20.6%). Outside Seattle there is no house record. See
   [docs/evaluation.md](docs/evaluation.md).

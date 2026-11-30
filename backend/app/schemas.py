@@ -21,7 +21,7 @@ ImageStatus = Literal[
     "error",                  # the provider failed; location only was used instead
 ]
 EstimateKind = Literal["trained", "scenario", "demo"]
-EstimateBasis = Literal["per_house_model", "area_level_model", "assumption_added"]
+EstimateBasis = Literal["per_house_model", "area_level_model", "assumption_added", "derived_house_estimate"]
 
 
 class StrictModel(BaseModel):

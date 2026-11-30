@@ -138,7 +138,7 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
             out.append({
                 "id": c["id"], "name": c["name"], "state": c["state"],
                 "sale_basis": "per_house_model" if estimator.has_per_house_model(c) else "area_level_model",
-                "rent_basis": "area_level_model",
+                "rent_basis": "derived_house_estimate" if estimator.has_per_house_model(c) else "area_level_model",
                 "photo_model_served": estimator.photo_model_served(c),
             })
         return {"cities": out, "supported_property_type": SUPPORTED_TYPE,
