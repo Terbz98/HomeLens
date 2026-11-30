@@ -11,6 +11,7 @@ import numpy as np
 from core import furniture, house_features
 from core.features import RENT_PRICE_LIMITS, SALE_PRICE_LIMITS, is_valid_price
 from core.imagery import ExteriorImage, ImageryError, ImageryProvider
+from core.task5_rent import scale_rent
 
 log = logging.getLogger("homelens")
 
@@ -301,6 +302,9 @@ class Estimator:
         area_rent = self.bundle.get("area_rent")
         ratio_info = (manifest.get("metro_rent_ratio") or {}).get(metro_id or "")
         rent = None
+        rent_kind = "trained"
+        rent_basis = "area_level_model"
+        rent_note = NO_RANGE_AREA
         rent_text = "No rent model is available."
         if area_rent is not None:
             raw = float(area_rent.predict(np.array([[lat, lon]]))[0])
@@ -312,7 +316,24 @@ class Estimator:
             else:
                 rent_text = "Area-level figure: the Zillow ZIP rent index near this spot (all home types)."
             rent = _round_to(raw, 10) if is_valid_price(raw, *RENT_PRICE_LIMITS) else None
-        limitations.append("Rent is an area-level figure, not a rent for this specific house.")
+        # A derived scenario, not an individually trained rental model.
+        area_sale = self.bundle.get("area_sale")
+        if rent is not None and buy is not None and area_sale is not None and mode != "location_only" and buy_basis == "per_house_model":
+            local_sale = float(area_sale.predict(np.array([[lat, lon]]))[0])
+            derived = scale_rent(buy, local_sale, raw) if is_valid_price(local_sale, *SALE_PRICE_LIMITS) else None
+            if derived is not None and is_valid_price(derived, *RENT_PRICE_LIMITS):
+                rent = _round_to(derived, 10)
+                rent_kind = "scenario"
+                rent_basis = "derived_house_estimate"
+                rent_note = "No validated rent range: individual rental labels are unavailable."
+                rent_text = ("House-price-based monthly rent: predicted purchase price times the local "
+                             "single-family-adjusted monthly rent-to-price ratio. This is a derived estimate, "
+                             "not a model trained on individual rental contracts. "
+                             "Local annual gross yield: %.2f%%." % (1200 * raw / local_sale))
+        if rent_basis == "derived_house_estimate":
+            limitations.append("House-specific rent assumes the same rent-to-price ratio as the area; individual rents have not been validated.")
+        else:
+            limitations.append("Rent is an area-level figure; a usable house-specific adjustment was not available.")
 
         # ---- furnished scenario
         pack = furniture.summary(self.package)
@@ -324,7 +345,7 @@ class Estimator:
             self._card("buy_furnished", buy_f, "USD", "scenario", "assumption_added",
                        "The price without furniture plus $%s, the assumed resale value of the standard furniture package."
                        % format(int(round(pack["resale_value_usd"])), ","), None, NO_RANGE_SCENARIO),
-            self._card("rent_unfurnished", rent, "USD/month", "trained", "area_level_model", rent_text, None, NO_RANGE_AREA),
+            self._card("rent_unfurnished", rent, "USD/month", rent_kind, rent_basis, rent_text, None, rent_note),
             self._card("rent_furnished", rent_f, "USD/month", "scenario", "assumption_added",
                        "The rent without furniture plus $%s per month, a scenario amount: the package cost spread over %d months. "
                        "It is not a measured furnished-rent premium."

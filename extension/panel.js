@@ -172,6 +172,7 @@ export function startPanel({ root, api, maps }) {
     if (card.basis === "assumption_added") return "Assumed furniture added";
     if (card.interval) return "Likely " + formatRange(card.interval, card.unit);
     if (card.basis === "area_level_model") return "Area average";
+    if (card.basis === "derived_house_estimate") return "House-price-based estimate";
     return "";
   }
 
