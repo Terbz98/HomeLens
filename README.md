@@ -190,6 +190,23 @@ python -m pipeline.portable_zip_relative
 The results, including why San Francisco is harder, are in
 [docs/portable_zip_relative_evaluation.md](docs/portable_zip_relative_evaluation.md).
 
+The Portland transfer test checks the portable model in a city never used for any choice, with and
+without a few local sales. Its rules were committed before the first run. It needs the Portland data
+from the Portland per-house pipeline first (`python -m pipeline.portland --download`):
+
+```bash
+python -m pipeline.portland_transfer_test
+```
+
+The result is in [docs/portland_transfer_test.md](docs/portland_transfer_test.md). A one-page summary
+of all three tests (King County, Portland, San Francisco) is written by:
+
+```bash
+python -m pipeline.task3_summary
+```
+
+It is in [docs/task3_summary.md](docs/task3_summary.md).
+
 ### Demo mode (no downloads)
 
 Demo mode serves models trained on the small synthetic fixtures in `data/fixtures`. Every response
