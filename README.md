@@ -11,8 +11,9 @@ panel shows four estimates:
 It is a student prototype for an Introduction to Machine Learning course. The numbers are estimates
 of current market prices. They are not appraisals, forecasts or guarantees.
 
-**Supported:** detached single-family homes in Seattle, San Francisco and Portland. Anything else is
-reported as unsupported.
+**Supported:** detached single-family homes in Seattle, San Francisco and Portland, plus seven more
+King County cities (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline) once their model is
+built (see "ZIP-relative model" below). Anything else is reported as unsupported.
 
 **You never enter** bedrooms, bathrooms, floor area or interior details. For Seattle the app looks
 these up in King County's public record for the house you confirmed, so two neighbouring houses get
@@ -20,12 +21,12 @@ different prices. Where a licensed street photo exists, the photo is analyzed to
 
 ## What each number really is
 
-| Estimate | Seattle | San Francisco, Portland |
-|---|---|---|
-| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Area-level: typical single-family home value near that spot (Zillow ZIP values) |
-| Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | Area-level; house-price-based scenario in the San Francisco house-model preview when eligible |
-| Buy, with furniture | The number above plus the assumed resale value of one fixed furniture package | same |
-| Rent, with furniture | The number above plus a scenario amount per month | same |
+| Estimate | Seattle | San Francisco, Portland | Other King County cities |
+|---|---|---|---|
+| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Area-level: typical single-family home value near that spot (Zillow ZIP values) | Seattle-trained ZIP-relative model: the ZIP's Zillow value times how much more or less this house is worth, from its county record. Area-level when the address matches no county house |
+| Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | Area-level; house-price-based scenario in the San Francisco house-model preview when eligible | House-price-based scenario when the buy price is per-house; otherwise area-level |
+| Buy, with furniture | The number above plus the assumed resale value of one fixed furniture package | same | same |
+| Rent, with furniture | The number above plus a scenario amount per month | same | same |
 
 The side panel labels every number as a per-house model, an area-level figure, or a scenario. The
 furnished numbers are assumptions, not predictions: a photo of the outside cannot show furniture.
@@ -177,7 +178,18 @@ python -m pipeline.train_zip_relative
 ```
 
 The results are written to [docs/zip_relative_evaluation.md](docs/zip_relative_evaluation.md). The
-model is saved to `models/real/zip_relative.joblib`. The app does not use it yet.
+model is saved to `models/real/zip_relative.joblib`.
+
+To let the app price houses in the seven King County cities with it, package it once:
+
+```bash
+python -m pipeline.king_county_serving
+```
+
+This writes `models/real/king_county_cities.joblib`. The backend loads it at start, if present. Each
+estimate shows the error and range coverage measured for that city. Bellevue, Kent and Renton were used
+to size the range, so their coverage is not an independent check, and the side panel says so. Rerun it
+after refreshing the data so the Zillow ZIP values stay current.
 
 A portable version uses only the house fields San Francisco's assessor also publishes (living area,
 lot, year built, bedrooms, bathrooms, stories) and is tested on San Francisco's sales. Run it after

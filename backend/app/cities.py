@@ -35,11 +35,16 @@ def house_number(address: Optional[str]) -> Optional[str]:
 class Locator:
     """Answers 'which city is this?' and 'which parcels are near this point?'."""
 
-    def __init__(self, zip_table: pd.DataFrame, cities: List[Dict], parcels: Optional[pd.DataFrame] = None):
+    def __init__(self, zip_table: pd.DataFrame, cities: List[Dict], parcels: Optional[pd.DataFrame] = None,
+                 zip_cities: Optional[Dict[str, str]] = None):
         self.cities = {c["id"]: c for c in cities}
         table = zip_table.dropna(subset=["lat", "lon"]).reset_index(drop=True)
         self._zips = table
         self._zip_city = dict(zip(table["zip"], table["supported_city_id"].fillna("")))
+        # Extra cities (served by the ZIP-relative model) claim only ZIPs no configured city has.
+        for zip_code, city_id in (zip_cities or {}).items():
+            if zip_code in self._zip_city and not self._zip_city[zip_code] and city_id in self.cities:
+                self._zip_city[zip_code] = city_id
         self._zip_metro = dict(zip(table["zip"], table["metro_id"]))
         self._zip_place = dict(zip(table["zip"], table["city"]))
         self._zip_tree = cKDTree(to_xyz_km(table[["lat", "lon"]].to_numpy(dtype=float)))
@@ -56,7 +61,7 @@ class Locator:
 
     @classmethod
     def from_files(cls, zip_table_path: Path, cities: List[Dict], parcels_path: Optional[Path],
-                   sf_parcels: Optional[pd.DataFrame] = None) -> "Locator":
+                   sf_parcels: Optional[pd.DataFrame] = None, zip_cities: Optional[Dict[str, str]] = None) -> "Locator":
         zips = pd.read_csv(zip_table_path, dtype={"zip": str}, keep_default_na=False,
                            na_values={"lat": [""], "lon": [""], "zhvi_usd": [""], "zori_usd_month": [""]})
         parcels = None
@@ -64,7 +69,7 @@ class Locator:
             parcels = pd.read_csv(parcels_path, dtype={"zip": str, "property_id": str})
         if sf_parcels is not None:
             parcels = sf_parcels if parcels is None else pd.concat([parcels, sf_parcels], ignore_index=True)
-        return cls(zips, cities, parcels)
+        return cls(zips, cities, parcels, zip_cities)
 
     @property
     def has_parcels(self) -> bool:

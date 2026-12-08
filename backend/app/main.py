@@ -16,6 +16,7 @@ import time
 from datetime import date
 from typing import Dict, List, Optional
 
+import pandas as pd
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -44,6 +45,11 @@ def error_response(status_code: int, code: str, message: str, fields: Optional[L
     return JSONResponse(status_code=status_code, content=body)
 
 
+def supported_city_names(cities: List[Dict]) -> str:
+    """'Seattle, San Francisco, Portland', followed by any cities served by the ZIP-relative model."""
+    return ", ".join(c["name"] for c in cities)
+
+
 def _candidate_id(lat: float, lng: float, address: Optional[str]) -> str:
     text = "%.6f,%.6f,%s" % (lat, lng, address or "")
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
@@ -55,22 +61,25 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
     if settings is None:
         load_dotenv(ROOT / ".env")
         settings = load_settings()
-    cities = load_cities()
     if estimator is None:
         estimator = Estimator.from_dir(settings.model_dir, get_provider(settings.mapillary_token),
                                        furniture.load_package(), settings.demo,
                                        house_features_path=settings.house_features_path,
                                        photo_mode=settings.photo_model,
                                        san_francisco_preview=settings.san_francisco_preview)
+    cities = load_cities() + estimator.extra_cities
+    supported_names = supported_city_names(cities)
     if locator is None:
-        sf_parcels = estimator.san_francisco["parcels"] if estimator.san_francisco else None
-        locator = Locator.from_files(settings.zip_table_path, cities, settings.parcels_path, sf_parcels)
+        extra = [m["parcels"] for m in (estimator.san_francisco, estimator.king_county) if m]
+        locator = Locator.from_files(settings.zip_table_path, cities, settings.parcels_path,
+                                     pd.concat(extra, ignore_index=True) if extra else None,
+                                     estimator.king_county["zip_cities"] if estimator.king_county else None)
     if geocoder is None:
         geocoder = build_geocoder(settings.geocoders, settings.geocode_timeout_s)
     limiter = RateLimiter(settings.requests_per_minute)
 
     app = FastAPI(title="HomeLens API", version="1.0.0",
-                  description="Estimates for detached single-family homes in Seattle, San Francisco and Portland.")
+                  description="Estimates for detached single-family homes in Seattle, San Francisco, Portland and, when models/real/king_county_cities.joblib exists, seven more King County cities.")
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.extra_origins,
@@ -149,7 +158,7 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
     def _make_candidate(lat: float, lng: float, address: Optional[str], match: str, zip_hint: Optional[str],
                         property_id: Optional[str] = None, distance_m: Optional[float] = None, note: str = "") -> Dict:
         place = locator.locate(lat, lng, zip_hint)
-        city = place["city"]
+        city = estimator.city_of_property(property_id) or place["city"]
         return {
             "candidate_id": _candidate_id(lat, lng, address),
             "address": address, "lat": lat, "lng": lng, "zip": place["zip"],
@@ -225,7 +234,7 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
         if not any(c["supported"] for c in candidates):
             status = "unsupported_location"
             where = candidates[0]["city_name"] or "This location"
-            message = "%s is outside the supported cities (Seattle, San Francisco, Portland)." % where
+            message = "%s is outside the supported cities (%s)." % (where, supported_names)
         return {"status": status, "candidates": candidates, "message": message}
 
     @app.post("/resolve", response_model=schemas.ResolveResponse,
@@ -252,11 +261,12 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
 
     def _estimate(req: schemas.EstimateRequest) -> Dict:
         place = locator.locate(req.lat, req.lng, req.zip or zip_from_address(req.address))
+        place["city"] = estimator.city_of_property(req.property_id) or place["city"]
         city = place["city"]
         if city is None:
             where = place["place_name"] or "This location"
             return _empty_estimate(req, "unsupported_location",
-                                   "%s is outside the supported cities (Seattle, San Francisco, Portland)." % where, place)
+                                   "%s is outside the supported cities (%s)." % (where, supported_names), place)
         if req.property_type != SUPPORTED_TYPE:
             return _empty_estimate(req, "unsupported_property",
                                    "HomeLens only supports detached single-family homes.", place)

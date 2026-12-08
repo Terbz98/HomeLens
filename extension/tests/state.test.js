@@ -136,7 +136,7 @@ test("manual address and manual pin fallbacks need no property details", () => {
 test("unsupported location and address not found", () => {
   let s = reduce(initialState(), { type: "selection", selection: SEATTLE });
   const unsupported = reduce(s, { type: "resolved", requestId: s.pending.id, response: {
-    status: "unsupported_location", message: "Bellevue is outside the supported cities.", candidates: [candidate("B", "1 A St", false)] } });
+    status: "unsupported_location", message: "Tacoma is outside the supported cities.", candidates: [candidate("B", "1 A St", false)] } });
   assert.equal(unsupported.status, "unsupported_location");
   assert.equal(canEstimate(reduce(unsupported, { type: "property_type", value: HOUSE_TYPE })), false);
   const missing = reduce(s, { type: "resolved", requestId: s.pending.id, response: { status: "not_found", message: "Not found.", candidates: [] } });
