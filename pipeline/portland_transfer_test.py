@@ -203,6 +203,21 @@ def write_markdown(report: Dict, path: Path = DOC_PATH, bug_fixes: Sequence[str]
         for key, ok in report["success_criteria"].items():
             lines.append("- %s: %s" % (key.split("_", 1)[1].replace("_", " "), "met" if ok else "NOT met"))
         lines += ["", "Overall: **%s**." % ("success" if report["success"] else "not a success")]
+        c = p["portable_k"]
+        gain = f["portable"]["mae"] - c["mae"]["mean"]
+        lines += ["", "## Reading the result (computed from the numbers above, added after the run)", "",
+                  "- Without any Portland sale, the portable model's MAE is %s against %s for the Zillow ZIP value "
+                  "(%s lower), and its saved range covers %s of test sales." % (
+                      zr._money(f["portable"]["mae"]), zr._money(f["zillow"]["mae"]),
+                      zr._pct(1 - f["portable"]["mae"] / f["zillow"]["mae"]), zr._pct(f["portable"]["range_coverage"])),
+                  "- %d local sales change the MAE by %s (%s) and the median %% error from %s%% to %.2f%%. The level "
+                  "offset they find is %.3f in log terms, so Portland's level was already close." % (
+                      PRIMARY_K, zr._money(-gain), zr._pct(-gain / f["portable"]["mae"]),
+                      f["portable"]["median_percent_error"], c["median_percent_error"]["mean"], c["offset"]["mean"]),
+                  "- The range from %d local sales covers %s, against %s for the saved range. Criterion 1 is met "
+                  "by a small margin; the protocol did not foresee a case where no correction was needed." % (
+                      PRIMARY_K, zr._pct(c["range_coverage"]["mean"]), zr._pct(f["portable"]["range_coverage"])),
+                  "- The local model on every older sale remains clearly better (%s)." % zr._money(f["local"]["mae"])]
     lines += ["", "## Every K (mean, with 10th to 90th percentile over draws)", "",
               "| K | Model | MAE | Median % error | Range coverage | Level offset (log) |", "|---:|---|---:|---:|---:|---:|"]
     for k, models in report["calibrated"].items():
