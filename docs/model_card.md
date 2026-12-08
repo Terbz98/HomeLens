@@ -11,6 +11,11 @@ Seattle, San Francisco or Portland. In Seattle the buy price uses the house's lo
 public record of the building (living area, grade, age, condition, rooms, lot, view) and, where one
 exists, a licensed street photo. Elsewhere it uses location only.
 
+Seven more King County cities (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline) are served
+by the ZIP-relative model when `pipeline.king_county_serving` has been run: a model trained on Seattle
+sales that predicts how much more or less a house is worth than the Zillow value of its ZIP, from the
+county record. Its measured accuracy is in [zip_relative_evaluation.md](zip_relative_evaluation.md).
+
 Not for: appraisals, lending or insurance decisions, price forecasts, other property types, other
 cities, or anything where a wrong number has real consequences.
 

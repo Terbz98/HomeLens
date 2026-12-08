@@ -9,6 +9,7 @@ import joblib
 import numpy as np
 
 from core import furniture, house_features
+from core import zip_relative as zrel
 from core.features import RENT_PRICE_LIMITS, SALE_PRICE_LIMITS, is_valid_price
 from core.imagery import ExteriorImage, ImageryError, ImageryProvider
 from core.task5_rent import scale_rent
@@ -46,10 +47,13 @@ class Estimator:
 
     def __init__(self, bundle: Optional[Dict], provider: ImageryProvider, package: Dict, demo: bool,
                  embed_fn: Callable[..., np.ndarray] = _default_embed, house_table=None, photo_mode: str = "on",
-                 san_francisco: Optional[Dict] = None):
+                 san_francisco: Optional[Dict] = None, king_county: Optional[Dict] = None):
         self.bundle = bundle
         self.house_table = house_table
         self.san_francisco = san_francisco if bundle and not demo else None
+        if king_county is not None and king_county.get("synthetic_training_data") is not False:
+            raise ValueError("the King County cities model must be trained on real sales")
+        self.king_county = king_county if bundle and not demo else None
         self.photo_mode = photo_mode
         self.provider = provider
         self.package = package
@@ -68,7 +72,10 @@ class Estimator:
         table = house_features.load_table(house_features_path) if house_features_path else None
         candidate = Path(model_dir) / "san_francisco.joblib"
         sf = joblib.load(candidate) if bundle and san_francisco_preview and not demo and candidate.is_file() else None
-        return cls(bundle, provider, package, demo, house_table=table, photo_mode=photo_mode, san_francisco=sf)
+        kc_path = Path(model_dir) / zrel.ARTIFACT_FILE
+        kc = joblib.load(kc_path) if bundle and not demo and kc_path.is_file() else None
+        return cls(bundle, provider, package, demo, house_table=table, photo_mode=photo_mode, san_francisco=sf,
+                   king_county=kc)
 
     # ------------------------------------------------------------ status helpers
 
@@ -84,12 +91,28 @@ class Estimator:
     def model_version(self) -> Optional[str]:
         return self.manifest["model_version"] if self.bundle else None
 
+    @property
+    def extra_cities(self) -> List[Dict]:
+        """Cities served by the ZIP-relative model, in addition to config/cities.json."""
+        return list(self.king_county["cities"]) if self.king_county else []
+
+    def city_of_property(self, property_id: Optional[str]) -> Optional[Dict]:
+        """The ZIP-relative city a county parcel is in, whatever city its ZIP code is filed under."""
+        if not (self.king_county and property_id) or property_id not in self.king_county["houses"].index:
+            return None
+        city_id = str(self.king_county["houses"].loc[property_id, "city_id"])
+        return next((c for c in self.king_county["cities"] if c["id"] == city_id), None)
+
     def has_per_house_model(self, city: Dict) -> bool:
+        if zrel.is_zip_relative_city(city):
+            return self.king_county is not None
         if city["id"] == "san_francisco":
             return bool(self.san_francisco and self.san_francisco.get("house"))
         return bool(self.bundle and city.get("per_house_sales") and self.bundle.get("seattle_sale"))
 
     def _photo_model(self, city: Dict) -> Optional[Dict]:
+        if zrel.is_zip_relative_city(city):
+            return None
         if city["id"] == "san_francisco":
             return self.san_francisco.get("photo") if self.san_francisco else None
         return self.bundle.get("seattle_photo") if self.bundle else None
@@ -104,6 +127,9 @@ class Estimator:
 
     def house_record(self, property_id: Optional[str], city: Optional[Dict] = None) -> Optional[Dict]:
         """The county facts for this parcel, when a house-record model exists and the parcel is known."""
+        if zrel.is_zip_relative_city(city):
+            found = zrel.house(self.king_county, property_id) if self.king_county else None
+            return found["record"] if found else None
         if city and city["id"] == "san_francisco":
             if not self.has_per_house_model(city):
                 return None
@@ -210,6 +236,31 @@ class Estimator:
             "explanation": explanation if ok else "The model did not produce a usable number for this location.",
         }
 
+    def _zip_relative_buy(self, city: Dict, found: Dict) -> Tuple[Optional[int], str, Optional[Dict], str]:
+        """Buy price, explanation, range and range note from the ZIP-relative model."""
+        price = found["price"]
+        buy = _round_to(price, 1000) if is_valid_price(price, *SALE_PRICE_LIMITS) else None
+        share = math.exp(found["log_ratio"]) - 1
+        text = ("Predicted for this house by a model trained on Seattle sales, because %s has no model of its own. "
+                "From its county record (%s) and how it compares with the typical house in ZIP %s and its %d nearest "
+                "houses, the model puts it %s%% %s the Zillow value of the ZIP ($%s, %s). In testing on recent %s "
+                "sales the average error was $%s, against $%s for the Zillow ZIP value alone."
+                % (city["name"], house_features.describe(found["record"]), found["zip"],
+                   self.king_county["neighbors_k"], format(abs(100 * share), ".0f"), "above" if share >= 0 else "below",
+                   format(int(round(found["zip_value"])), ","), found["zip_month"], city["name"],
+                   format(int(round(city["test_mae_usd"])), ","), format(int(round(city["zillow_mae_usd"])), ",")))
+        spec = dict(self.king_county["interval"], measured_coverage_on_test=city["measured_coverage_on_test"])
+        interval = self._interval(buy, spec) if buy else None
+        if city["role"] == "tuning":
+            note = ("About %.0f%% of recent %s sales sold inside a range this wide. The range was sized on recent sales "
+                    "in %s, so this is not a fully independent check; in the cities kept for the final test it held "
+                    "%.0f%%." % (100 * city["measured_coverage_on_test"], city["name"],
+                                 " and ".join(", ".join(self.king_county["tuning_cities"]).rsplit(", ", 1)), 100 * self.king_county["final_test_coverage"]))
+        else:
+            note = ("About %.0f%% of recent %s sales sold inside a range this wide, in a test kept apart from every "
+                    "model choice." % (100 * city["measured_coverage_on_test"], city["name"]))
+        return buy, text, interval, note
+
     def estimate(self, lat: float, lon: float, city: Dict, metro_id: Optional[str], use_image: bool = True,
                  property_id: Optional[str] = None) -> Dict:
         """Build the estimate block for a house in a supported city."""
@@ -230,7 +281,22 @@ class Estimator:
         record = self.house_record(property_id, city) if has_house_model else None
         mode = "location_only"
         sale_period = "Zillow home values for %s" % period["area_sale_month"]
-        if has_house_model and (record is not None or not is_sf):
+        zip_relative = (zrel.predict(self.king_county, property_id)
+                        if zrel.is_zip_relative_city(city) and record is not None else None)
+        if zip_relative is not None:
+            buy, buy_text, buy_interval, buy_note = self._zip_relative_buy(city, zip_relative)
+            buy_basis = "per_house_model"
+            mode = "location_plus_house_record"
+            image_info = ({"status": "no_photo_model", "message": "Photos are not used by the model for this city, "
+                                                                  "so the visible exterior was not analyzed."}
+                          if use_image else {"status": "not_requested",
+                                             "message": "You asked for a location-only estimate."})
+            sale_period = "Model trained on Seattle sales; Zillow ZIP value for %s" % zip_relative["zip_month"]
+            limitations.append("This city has no model trained on its own sales. The price comes from a model trained "
+                               "on Seattle sales, applied to this city's Zillow ZIP value. Facts about the house come "
+                               "from the King County record for this parcel, not from an inspection.")
+            attributions.append("House record: King County Department of Assessments.")
+        elif has_house_model and (record is not None or not is_sf) and not zrel.is_zip_relative_city(city):
             if record is not None:
                 sale = self.san_francisco["house"] if is_sf else self.bundle["seattle_house"]
                 row = [lat, lon, sale["time_index"]] + [record[c] for c in sale["feature_cols"]]
@@ -288,6 +354,9 @@ class Estimator:
             buy_note = NO_RANGE_AREA
             if has_house_model:
                 buy_note = "A house-specific range requires a complete assessor record."
+                if zrel.is_zip_relative_city(city):
+                    buy_note = ("A house-specific estimate requires an address that matches a single-family house "
+                                "with a complete King County record.")
             if use_image:
                 image_info = {"status": "no_photo_model",
                               "message": ("A complete house record is required to use a photo for this estimate."
