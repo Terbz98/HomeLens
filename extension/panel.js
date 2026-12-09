@@ -172,24 +172,21 @@ export function startPanel({ root, api, maps }) {
     buy_unfurnished: "Buy", buy_furnished: "Buy, furnished", rent_unfurnished: "Rent", rent_furnished: "Rent, furnished",
   };
 
-  function tileNote(card) {
-    if (card.status !== "ok") return "Unavailable";
-    if (card.basis === "assumption_added") return "Assumed furniture added";
-    if (card.interval) return "Likely " + formatRange(card.interval, card.unit);
-    if (card.basis === "area_level_model") return "Area average";
-    if (card.basis === "derived_house_estimate") return "House-price-based estimate";
-    return "";
+  function heroNote(card) {
+    if (card.status !== "ok") return "No estimate could be made";
+    if (card.interval) return "likely " + formatRange(card.interval, card.unit);
+    if (card.basis === "area_level_model") return "typical value for this area, not this house";
+    return "no price range measured for this city yet";
   }
 
-  function tile(card) {
+  // One row of the price list: label on the left, amount on the right.
+  function priceRow(card, strong) {
     const ok = card.status === "ok";
-    return el("div", { class: "tile" + (ok ? "" : " is-missing") },
-      el("span", { class: "tile-label", text: TILE_LABEL[card.key] }),
-      el("span", { class: "tile-figure", "aria-label": ok ? formatAmount(card.amount_usd, card.unit) : "Unavailable" },
+    return el("div", { class: "row" + (strong ? " is-strong" : "") },
+      el("span", { class: "row-label", text: TILE_LABEL[card.key] }),
+      el("span", { class: "row-value", "aria-label": ok ? formatAmount(card.amount_usd, card.unit) : "Unavailable" },
         ok ? formatUsd(card.amount_usd) : "n/a",
-        ok && card.unit === "USD/month" ? el("span", { class: "per", text: "/mo" }) : null),
-      el("span", { class: "tile-note", text: tileNote(card) }),
-    );
+        ok && card.unit === "USD/month" ? el("span", { class: "per", text: "/mo" }) : null));
   }
 
   function photoPart(result) {
@@ -216,7 +213,7 @@ export function startPanel({ root, api, maps }) {
   function detailsPart(result, cards, mapCredit) {
     const pack = result.furniture;
     return el("details", { class: "more", id: "details" },
-      el("summary", { text: "Details" }),
+      el("summary", {}, el("span", { text: "Details" }), el("span", { class: "chev", "aria-hidden": "true", text: "\u203a" })),
       el("h3", { text: "How each number was made" }),
       el("dl", {}, cards.flatMap((card) => [
         el("dt", { text: TILE_LABEL[card.key] }),
@@ -300,21 +297,27 @@ export function startPanel({ root, api, maps }) {
     const order = ["buy_unfurnished", "buy_furnished", "rent_unfurnished", "rent_furnished"].filter((k) => byKey[k]);
     const property = result.property;
     const buy = byKey.buy_unfurnished;
-    const scope = buy && buy.basis === "per_house_model" ? "priced for this house" : "area average for this spot";
+    const scope = buy && buy.basis === "per_house_model" ? "this house" : "area average";
     const chosen = chosenCandidate(state);
     if (chosen) loadMap(chosen);
     const mapEntry = chosen ? outlineCache.get(mapKey(chosen)) : null;
+    const fullAddress = property.address || ("Map pin at " + property.lat.toFixed(5) + ", " + property.lng.toFixed(5));
+    const street = fullAddress.split(",")[0];
     return el("section", { class: "card results" + (state.pending ? " is-busy" : ""), "aria-label": "Estimates",
                            "aria-busy": state.pending ? "true" : "false" },
       result.is_demo ? el("p", { class: "demo-banner", text: "Demo mode: synthetic data, not real valuations." }) : null,
       el("div", { class: "result-head" },
         el("div", {},
-          el("p", { class: "address", text: property.address || ("Map pin at " + property.lat.toFixed(5) + ", " + property.lng.toFixed(5)) }),
-          el("p", { class: "subtle", text: (property.city_name || "") + " · " + scope })),
+          el("p", { class: "kicker", text: (property.city_name || "") + " \u00b7 " + scope }),
+          el("p", { class: "address", title: fullAddress, text: street })),
         el("button", { type: "button", id: "not-a-house", class: "linkish", disabled: Boolean(state.pending),
                        onclick: () => dispatch({ type: "property_type", value: "other" }) }, "Not a house?")),
       chosen ? houseMap(chosen) : null,
-      el("div", { class: "tiles" }, order.map((key) => tile(byKey[key]))),
+      buy ? el("div", { class: "hero" },
+        el("p", { class: "hero-label", text: "Estimated price" }),
+        el("p", { class: "hero-figure", text: buy.status === "ok" ? formatUsd(buy.amount_usd) : "Unavailable" }),
+        el("p", { class: "hero-note", text: heroNote(buy) })) : null,
+      el("div", { class: "rows" }, order.map((key) => priceRow(byKey[key], key.endsWith("unfurnished")))),
       detailsPart(result, order.map((key) => byKey[key]),
                   mapEntry && mapEntry.data && mapEntry.data.credit ? mapEntry.data.credit : ""),
     );
