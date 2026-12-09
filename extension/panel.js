@@ -8,6 +8,7 @@
 
 import { parseLatLngText, parseMapsUrl } from "./lib/maps_url.js";
 import { formatAmount, formatDate, formatPercent, formatRange, formatUsd } from "./lib/format.js";
+import { mapShapes } from "./lib/house_map.js";
 import { BADGE_LABELS, HOUSE_TYPE, STATUS_LABELS, badges, chosenCandidate, initialState, reduce,
          visibleResult } from "./lib/state.js";
 
@@ -50,6 +51,10 @@ export function startPanel({ root, api, maps }) {
   let state = initialState();
   let launchedId = null;
   const ui = { manualText: "", manualOpen: false };
+  // Building outlines for the small map, by house: { status: "loading" | "ok" | "failed", data }.
+  // Kept outside the state rules: the map is decoration and never blocks or changes an estimate.
+  const outlineCache = new Map();
+  let highlighted = null;   // key of the house last sent to the Google Maps tab, "" for none
 
   function dispatch(event) {
     const before = state;
@@ -208,7 +213,7 @@ export function startPanel({ root, api, maps }) {
     );
   }
 
-  function detailsPart(result, cards) {
+  function detailsPart(result, cards, mapCredit) {
     const pack = result.furniture;
     return el("details", { class: "more", id: "details" },
       el("summary", { text: "Details" }),
@@ -235,8 +240,57 @@ export function startPanel({ root, api, maps }) {
         el("li", { text: "Buy price data: " + (result.data_period.sale || "none") }),
         el("li", { text: "Rent data: " + (result.data_period.rent || "none") }),
         el("li", { text: "Estimated " + formatDate(result.estimate_date) + ", model " + (result.model_version || "none") }),
-        result.attributions.map((line) => el("li", { text: line }))),
+        result.attributions.map((line) => el("li", { text: line })),
+        mapCredit ? el("li", { text: mapCredit }) : null),
     );
+  }
+
+  function mapKey(candidate) {
+    return candidate.lat.toFixed(6) + "," + candidate.lng.toFixed(6) + "," + (candidate.property_id || "");
+  }
+
+  function loadMap(candidate) {
+    const key = mapKey(candidate);
+    if (outlineCache.has(key) || !api.outlines) return;
+    outlineCache.set(key, { status: "loading" });
+    const body = { lat: candidate.lat, lng: candidate.lng };
+    if (candidate.property_id) body.property_id = candidate.property_id;
+    api.outlines(body).then(
+      (data) => { outlineCache.set(key, { status: data.status === "ok" ? "ok" : "failed", data }); render(); },
+      () => { outlineCache.set(key, { status: "failed" }); render(); },
+    );
+  }
+
+  // A small drawing of the block: every building in grey, the confirmed house highlighted.
+  function houseMap(candidate) {
+    const entry = outlineCache.get(mapKey(candidate));
+    if (!entry || entry.status === "failed") return null;
+    if (entry.status === "loading") {
+      return el("div", { class: "house-map is-loading", "aria-hidden": "true" });
+    }
+    const NS = "http://www.w3.org/2000/svg";
+    const shapes = mapShapes(entry.data.buildings, candidate.lat, candidate.lng);
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", shapes.viewBox);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    svg.setAttribute("class", "house-map");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Map of the block with the selected house highlighted");
+    for (const shape of shapes.paths.filter((s) => !s.house).concat(shapes.paths.filter((s) => s.house))) {
+      const path = document.createElementNS(NS, "path");
+      path.setAttribute("d", shape.d);
+      path.setAttribute("class", shape.house ? "map-house" : "map-building");
+      svg.append(path);
+    }
+    if (shapes.pin) {
+      const pin = document.createElementNS(NS, "circle");
+      pin.setAttribute("cx", shapes.pin[0].toFixed(1));
+      pin.setAttribute("cy", shapes.pin[1].toFixed(1));
+      pin.setAttribute("r", "2.6");
+      pin.setAttribute("class", "map-house");
+      svg.append(pin);
+    }
+    return svg;
   }
 
   function resultsSection() {
@@ -247,6 +301,9 @@ export function startPanel({ root, api, maps }) {
     const property = result.property;
     const buy = byKey.buy_unfurnished;
     const scope = buy && buy.basis === "per_house_model" ? "priced for this house" : "area average for this spot";
+    const chosen = chosenCandidate(state);
+    if (chosen) loadMap(chosen);
+    const mapEntry = chosen ? outlineCache.get(mapKey(chosen)) : null;
     return el("section", { class: "card results" + (state.pending ? " is-busy" : ""), "aria-label": "Estimates",
                            "aria-busy": state.pending ? "true" : "false" },
       result.is_demo ? el("p", { class: "demo-banner", text: "Demo mode: synthetic data, not real valuations." }) : null,
@@ -256,9 +313,31 @@ export function startPanel({ root, api, maps }) {
           el("p", { class: "subtle", text: (property.city_name || "") + " · " + scope })),
         el("button", { type: "button", id: "not-a-house", class: "linkish", disabled: Boolean(state.pending),
                        onclick: () => dispatch({ type: "property_type", value: "other" }) }, "Not a house?")),
+      chosen ? houseMap(chosen) : null,
       el("div", { class: "tiles" }, order.map((key) => tile(byKey[key]))),
-      detailsPart(result, order.map((key) => byKey[key])),
+      detailsPart(result, order.map((key) => byKey[key]),
+                  mapEntry && mapEntry.data && mapEntry.data.credit ? mapEntry.data.credit : ""),
     );
+  }
+
+  // Send the priced house (with its outline once known) to the Google Maps tab, or clear it.
+  function syncHighlight() {
+    if (!maps.highlight) return;
+    const result = visibleResult(state);
+    const chosen = result ? chosenCandidate(state) : null;
+    let house = null;
+    let key = "";
+    if (chosen) {
+      const entry = outlineCache.get(mapKey(chosen));
+      const building = entry && entry.status === "ok" ? entry.data.buildings.find((b) => b.house) : null;
+      house = { lat: chosen.lat, lng: chosen.lng, outline: building ? building.points : null,
+                heightM: entry && entry.data ? entry.data.house_height_m || null : null };
+      key = mapKey(chosen) + (building ? ":outline" : ":point");
+    }
+    if (key !== highlighted) {
+      highlighted = key;
+      maps.highlight(house);
+    }
   }
 
   function render() {
@@ -276,6 +355,7 @@ export function startPanel({ root, api, maps }) {
       el("footer", { class: "foot" }, el("p", { text: "Estimates only, not an appraisal." })),
     ];
     root.replaceChildren(...parts.filter((part) => part !== null));
+    syncHighlight();
     root.scrollTop = scroll;
     if (focusedId) {
       const again = document.getElementById(focusedId);

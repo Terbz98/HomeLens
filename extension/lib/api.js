@@ -60,5 +60,6 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchFn = fetch, timeout
     cities: () => request("/cities"),
     resolve: (body) => request("/resolve", body),
     estimate: (body) => request("/estimate", body),
+    outlines: (body) => request("/outlines", body),
   };
 }

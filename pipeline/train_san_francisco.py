@@ -32,6 +32,11 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
     sales = pd.read_csv(processed / "san_francisco_sales.csv", dtype=csv_types)
     if sales.empty or not sales["synthetic"].eq(False).all():
         raise ValueError("San Francisco training needs real sales")
+    # The sales file is not an official record. Keep only sales whose date the Assessor's own roll confirms
+    # (within 14 days): this drops non-market transfers and data errors such as a $62,000 "sale" of a
+    # 2,309 sq ft house, which otherwise pull nearby estimates far down.
+    all_sales = len(sales)
+    sales = sales[sales["assessor_date_confirmed"].astype(str).str.lower().eq("true")].copy()
     houses = pd.read_csv(processed / "san_francisco_house_features.csv", dtype=csv_types).set_index("property_id")
     parcels = pd.read_csv(processed / "san_francisco_parcels.csv", dtype=csv_types)
     history = _zillow_history(sales["zip"])
@@ -67,7 +72,9 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
         if dates_verified.any() else {})
     report["current_house_records"] = len(houses)
     report["price_source"] = SALES_SOURCE
-    report["assessor_date_confirmed"] = int(sales["assessor_date_confirmed"].sum())
+    report["assessor_date_confirmed"] = len(sales)
+    report["sales_before_requiring_assessor_date"] = all_sales
+    report["training_rule"] = "only sales whose date the Assessor roll confirms within 14 days"
 
     photo = None
     matches_path = processed / "san_francisco_photos" / "image_matches.csv"

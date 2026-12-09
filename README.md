@@ -15,16 +15,17 @@ of current market prices. They are not appraisals, forecasts or guarantees.
 King County cities (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline) once their model is
 built (see "ZIP-relative model" below). Anything else is reported as unsupported.
 
-**You never enter** bedrooms, bathrooms, floor area or interior details. For Seattle the app looks
-these up in King County's public record for the house you confirmed, so two neighbouring houses get
-different prices. Where a licensed street photo exists, the photo is analyzed too.
+**You never enter** bedrooms, bathrooms, floor area or interior details. In Seattle, San Francisco
+and Portland the app looks these up in the public county record for the house you confirmed, so two
+neighbouring houses get different prices. In Seattle a licensed street photo is analyzed too, where one
+exists. The side panel also draws a small map of the block with the house you picked highlighted.
 
 ## What each number really is
 
 | Estimate | Seattle | San Francisco, Portland | Other King County cities |
 |---|---|---|---|
-| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Area-level: typical single-family home value near that spot (Zillow ZIP values) | Seattle-trained ZIP-relative model: the ZIP's Zillow value times how much more or less this house is worth, from its county record. Area-level when the address matches no county house |
-| Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | Area-level; house-price-based scenario in the San Francisco house-model preview when eligible | House-price-based scenario when the buy price is per-house; otherwise area-level |
+| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Per-house model trained on that city's sale records and county house records, once their models are built (see below). Area-level (Zillow ZIP values) when the address matches no county house | Seattle-trained ZIP-relative model: the ZIP's Zillow value times how much more or less this house is worth, from its county record. Area-level when the address matches no county house |
+| Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | House-price-based scenario when the buy price is per-house; otherwise area-level | House-price-based scenario when the buy price is per-house; otherwise area-level |
 | Buy, with furniture | The number above plus the assumed resale value of one fixed furniture package | same | same |
 | Rent, with furniture | The number above plus a scenario amount per month | same | same |
 
@@ -153,9 +154,13 @@ from the October 2026 RealEstateDataset county file. The results are in
 `reports/san_francisco_data.json` and `reports/san_francisco_evaluation.json`. The preview
 uses the evaluated model with its test sales kept out of training.
 
-To review the candidate locally, set `HOMELENS_SAN_FRANCISCO_PREVIEW=1` for the backend process.
+Training uses only sales whose date the Assessor's own roll confirms (within 14 days), because the
+sales file also holds non-market transfers and errors (for example a $62,000 "sale" of a 2,309 sq ft house).
+
+The San Francisco model is used by default once `models/real/san_francisco.joblib` exists. To switch it
+off, set `HOMELENS_SAN_FRANCISCO_PREVIEW=0` for the backend process.
 An eligible confirmed address with a complete assessor record uses the house model. An
-unmatched address or incomplete record uses the area estimate. The default is the area estimate.
+unmatched address or incomplete record uses the area estimate.
 
 If you have a Mapillary token, use `python -m pipeline.fetch_images --city san_francisco --houses 1123`
 and `python -m pipeline.embed_images --city san_francisco`, then rerun San Francisco training.
@@ -218,6 +223,35 @@ python -m pipeline.task3_summary
 ```
 
 It is in [docs/task3_summary.md](docs/task3_summary.md).
+
+### Portland per-house prices
+
+After the standard steps, build Portland's house records and train its model:
+
+```bash
+python -m pipeline.portland --download
+```
+
+```bash
+python -m pipeline.train_portland
+```
+
+This writes `models/real/portland.joblib`. The standard backend command above loads it at start, if
+present. A Portland address that matches a county house gets its own price; any other Portland address
+keeps the area-level estimate. Details and results: [docs/portland.md](docs/portland.md).
+
+### Map of the block
+
+When an estimate is shown, the side panel draws the buildings around the house and highlights the one
+that was priced. The outlines are looked up live, through the backend, from each city's public building
+layer: City of Seattle Building Outlines 2023, DataSF building footprints, and Metro RLIS building
+footprints. If the service does not answer, the map is simply left out.
+
+In Street View, the priced house is also outlined in yellow on the Google Maps page itself. The outline is
+placed with geometry, from the camera position and direction in the page address and the house's building
+outline (`extension/lib/street_view.js`); the extension never reads the Street View picture. It assumes a
+2.5 m camera height and a 7 m house height, so it is approximate, and it moves into place when you stop
+turning. When the house is out of view, an arrow shows which way to turn.
 
 ### Demo mode (no downloads)
 
@@ -300,14 +334,16 @@ The extension holds no secrets. Chrome permissions it asks for:
 | Permission | Why |
 |---|---|
 | `sidePanel` | To show the HomeLens panel next to the page |
-| Content script on `https://www.google.com/maps/*` only | To read the Google Maps page address (URL), which contains the selected address. It reads nothing else on the page and runs on no other site. |
+| Content script on `https://www.google.com/maps/*` only | To read the Google Maps page address (URL), which contains the selected address, and, in Street View, to draw an outline over the spot where the priced house is. It reads nothing else on the page (not the picture) and runs on no other site. |
 | Host access to `http://127.0.0.1:8000/*` | To ask the local backend for estimates |
 
 It does not ask for `tabs`, `history`, `activeTab`, `storage` or access to all sites.
 
 ## Known limitations
 
-- Portland and default San Francisco purchase prices are area-level figures. House-specific rent uses a local rent-to-price ratio when a house-specific purchase estimate uses building information; it is not validated on individual rent contracts.
+- San Francisco and Portland purchase prices are per-house only for addresses that match a county house
+  record, and only after their pipelines have been run; otherwise they are area-level figures. San
+  Francisco has too few confirmed sales to measure a price range, so none is shown there. House-specific rent uses a local rent-to-price ratio when a house-specific purchase estimate uses building information; it is not validated on individual rent contracts.
 - Location alone is a weak predictor of one house's price. In Seattle the county house record fixes
   most of that (median error 9.2% instead of 20.6%). Outside Seattle there is no house record. See
   [docs/evaluation.md](docs/evaluation.md).

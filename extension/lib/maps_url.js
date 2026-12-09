@@ -84,8 +84,8 @@ export function parseMapsUrl(urlText) {
   if (camera) {
     cameraLat = toNumber(camera[1]);
     cameraLng = toNumber(camera[2]);
-    // Street View URLs carry "3a" right after the coordinates.
-    isStreetView = /(^|,)3a(,|$)/.test(camera[3]);
+    // Street View URLs carry "<number>a" right after the coordinates: "3a,75y,..." or "54a,90y,90t".
+    isStreetView = /(^|,)\d+(\.\d+)?a(,|$)/.test(camera[3]);
     if (!validLatLng(cameraLat, cameraLng)) {
       cameraLat = null;
       cameraLng = null;

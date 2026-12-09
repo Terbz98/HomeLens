@@ -112,6 +112,25 @@ class ResolveResponse(BaseModel):
 
 # ------------------------------------------------------------------ estimate
 
+class OutlinesRequest(StrictModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    property_id: Optional[str] = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_.:-]+$")
+
+
+class Building(BaseModel):
+    points: List[List[float]]
+    house: bool
+
+
+class OutlinesResponse(BaseModel):
+    status: Literal["ok", "unavailable"]
+    buildings: List[Building]
+    credit: str
+    message: str
+    house_height_m: Optional[float] = None   # from the county record, for the Street View outline
+
+
 class EstimateRequest(StrictModel):
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)

@@ -1,6 +1,7 @@
 """The HomeLens API with Portland per-house prices.
 
-Start it instead of the standard server:
+The standard server (uvicorn backend.app.main:app) is built with this module, so it is not started on its
+own any more. Starting it directly still works:
     uvicorn backend.app.portland:create_portland_app --factory --host 127.0.0.1 --port 8000
 
 Everything except Portland is answered by the standard code, unchanged. A Portland house that is matched to
@@ -194,10 +195,12 @@ def create_portland_app(settings: Optional[Settings] = None, geocoder=None):
     if path.is_file() and not settings.demo:
         estimator = PortlandEstimator(estimator.bundle, estimator.provider, estimator.package, estimator.demo,
                                       house_table=estimator.house_table, photo_mode=estimator.photo_mode,
-                                      san_francisco=estimator.san_francisco, portland=joblib.load(path))
+                                      san_francisco=estimator.san_francisco, king_county=estimator.king_county,
+                                      portland=joblib.load(path))
     else:
         log.warning("No Portland model found. Run python -m pipeline.train_portland. Portland stays area-level.")
-    extra = [m["parcels"] for m in (estimator.san_francisco, estimator.portland) if m]
-    locator = PortlandLocator.from_files(settings.zip_table_path, load_cities(), settings.parcels_path,
-                                         pd.concat(extra, ignore_index=True) if extra else None)
+    extra = [m["parcels"] for m in (estimator.san_francisco, estimator.king_county, estimator.portland) if m]
+    locator = PortlandLocator.from_files(settings.zip_table_path, load_cities() + estimator.extra_cities,
+                                         settings.parcels_path, pd.concat(extra, ignore_index=True) if extra else None,
+                                         estimator.king_county["zip_cities"] if estimator.king_county else None)
     return create_app(settings=settings, estimator=estimator, locator=locator, geocoder=geocoder)

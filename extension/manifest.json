@@ -4,8 +4,12 @@
   "version": "1.0.0",
   "description": "Buy and rent estimates for a house you select on Google Maps. Student prototype, not an appraisal.",
   "minimum_chrome_version": "116",
-  "permissions": ["sidePanel"],
-  "host_permissions": ["http://127.0.0.1:8000/*"],
+  "permissions": [
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -23,8 +27,13 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://www.google.com/maps", "https://www.google.com/maps/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://www.google.com/maps",
+        "https://www.google.com/maps/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
@@ -32,5 +41,15 @@
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "lib/street_view.js"
+      ],
+      "matches": [
+        "https://www.google.com/*"
+      ]
+    }
+  ]
 }

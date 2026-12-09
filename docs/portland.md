@@ -20,10 +20,11 @@ python -m pipeline.portland --download
 python -m pipeline.train_portland
 ```
 
-Then start this server instead of the standard one. The extension needs no change.
+The standard server is built with this Portland module, so the usual command serves Portland prices once
+`models/real/portland.joblib` exists. The extension needs no change.
 
 ```bash
-uvicorn backend.app.portland:create_portland_app --factory --host 127.0.0.1 --port 8000
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 A Portland house whose address matches a county record gets its own price. Any other Portland address, or a

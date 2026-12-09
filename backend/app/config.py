@@ -66,7 +66,8 @@ def load_settings(env: Optional[Mapping[str, str]] = None) -> Settings:
         extra_origins=extra,
         mapillary_token=(env.get("MAPILLARY_TOKEN") or "").strip(),
         photo_model=photo_model,
-        san_francisco_preview=not demo and _truthy(env.get("HOMELENS_SAN_FRANCISCO_PREVIEW")),
+        # On by default since the model is trained on assessor-confirmed sales only. Set it to 0 to switch off.
+        san_francisco_preview=not demo and _truthy(env.get("HOMELENS_SAN_FRANCISCO_PREVIEW", "1")),
     )
     if demo:
         settings.model_dir = DEMO_MODEL_DIR

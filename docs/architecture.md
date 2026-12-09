@@ -28,7 +28,8 @@
 ## What happens when you ask for an estimate
 
 1. **You select a house on Google Maps.** The content script (`extension/content.js`) notices the
-   page address (URL) changed and sends that URL to the side panel. It reads nothing else.
+   page address (URL) changed and sends that URL to the side panel. It reads nothing else. In Street View
+   it also draws an outline over the priced house, placed from the camera in the URL (`extension/lib/street_view.js`).
 2. **The side panel parses the URL** (`extension/lib/maps_url.js`). A Google Maps URL can hold two
    positions: the camera position after `@`, and the selected place's own position in `!3d...!4d...`.
    Only an address or the place position identifies a house. A Street View camera position is
@@ -53,7 +54,7 @@
 
 | Decision | Reason |
 |---|---|
-| The extension reads only the URL | It needs the least permission, and it never touches map or Street View imagery |
+| The extension reads only the URL | It needs the least permission, and it never touches map or Street View imagery. The Street View outline is drawn from geometry, not from the picture |
 | Secrets stay on the backend | The Mapillary token is never in the extension |
 | Plain JavaScript, no build step | The extension folder can be loaded as it is and read line by line |
 | State rules are a pure function | The "never show a stale result" rules can be tested without a browser |

@@ -34,8 +34,18 @@ function onUrlChange(callback) {
   });
 }
 
+// Tell the Google Maps tab which house was priced, so it can outline it in Street View (content.js).
+async function highlight(house) {
+  try {
+    const tabId = await activeTabId();
+    if (tabId !== null) await chrome.tabs.sendMessage(tabId, { type: "homelens:highlight", house });
+  } catch (error) {
+    // Not a Google Maps tab: nothing to draw on.
+  }
+}
+
 startPanel({
   root: document.getElementById("app"),
   api: createApi(),
-  maps: { getActiveUrl, onUrlChange },
+  maps: { getActiveUrl, onUrlChange, highlight },
 });

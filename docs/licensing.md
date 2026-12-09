@@ -17,6 +17,7 @@ Terms were read on 2026-11-11. This is a student's reading of the terms, not leg
 | OpenStreetMap Nominatim | Address lookup at run time | No | Allowed with attribution, light use |
 | US Census geocoder | Address lookup at run time | No | Public service |
 | Mapillary | Exterior photos for training and prediction | No | CC BY-SA 4.0, attribution shown |
+| City of Seattle Building Outlines 2023, DataSF building footprints, Metro RLIS building footprints | Outlines drawn in the side panel's small map, fetched live, not stored | No | Public city and regional open data; source credited in the panel |
 | Google Maps and Street View imagery | **Not used** | No | **Blocked by Google's terms** |
 | torchvision ResNet18 and ConvNeXt-Tiny weights | Fixed photo encoders | No | See below |
 
@@ -43,8 +44,13 @@ What HomeLens does instead:
 - When no licensed photo is used, the result is labeled "Location-only estimate" and the panel says
   the visible exterior was not analyzed.
 
+- In Street View the extension draws its own outline on top of the page, on the user's own screen. The
+  outline is computed from the URL and city building outlines. Google's picture is not read, copied or
+  stored, and nothing is sent anywhere.
+
 Still open: the consumer terms also restrict creating a new product or service based on Google
-Maps. HomeLens only reads the URL of a page the user opened, and it is not published or distributed.
+Maps. HomeLens only reads the URL of a page the user opened, draws on that page for that user only, and
+it is not published or distributed. Drawing on Google's page is part of this open question.
 Publishing it in the Chrome Web Store would need this question answered by Google or a lawyer first.
 
 ## Zillow Research data

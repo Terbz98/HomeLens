@@ -127,3 +127,9 @@ test("typed map pins", () => {
   assert.equal(parseLatLngText("91, 0"), null);
   assert.equal(parseLatLngText(""), null);
 });
+
+test("a Street View address in the 54a form is recognized too", () => {
+  const selection = parseMapsUrl("https://www.google.com/maps/@47.6563522,-122.3559788,54a,90y,90t/data=!3m7!1e1!3m5!1sAbC!2e0");
+  assert.equal(selection.kind, "street_view");
+  assert.equal(selection.lat, 47.6563522);
+});

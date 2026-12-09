@@ -32,6 +32,7 @@ from backend.app.estimator import Estimator
 from backend.app.geocode import GeocodeError, GeocoderChain, build_geocoder
 from backend.app.ratelimit import RateLimiter
 from core import furniture
+from core import outlines as building_outlines
 from core.geo import load_cities
 from core.imagery import get_provider
 from core.paths import ROOT
@@ -242,6 +243,30 @@ def create_app(settings: Optional[Settings] = None, estimator: Optional[Estimato
     def resolve(req: schemas.ResolveRequest):
         return _resolve(req)
 
+    # ---------------------------------------------------------------- building outlines
+
+    @app.post("/outlines", response_model=schemas.OutlinesResponse,
+              responses={422: {"model": schemas.ErrorResponse}, 429: {"model": schemas.ErrorResponse}})
+    def outlines(req: schemas.OutlinesRequest):
+        """Building outlines around a confirmed house, for the small map in the side panel."""
+        place = locator.locate(req.lat, req.lng)
+        city = estimator.city_of_property(req.property_id) or place["city"]
+        if city is None:
+            return {"status": "unavailable", "buildings": [], "credit": "",
+                    "message": "No building outlines outside the supported cities."}
+        try:
+            found = building_outlines.outlines(city["id"], req.lat, req.lng, req.property_id)
+        except building_outlines.OutlineError as exc:
+            log.warning("outline lookup failed: %s", exc)
+            return {"status": "unavailable", "buildings": [], "credit": "",
+                    "message": "The building outline service could not be reached."}
+        try:
+            record = estimator.house_record(req.property_id, city) if req.property_id else None
+        except Exception:  # an unusual record never breaks the map
+            record = None
+        found["house_height_m"] = building_outlines.house_height_m(record)
+        return found
+
     # ---------------------------------------------------------------- estimate
 
     def _empty_estimate(req: schemas.EstimateRequest, status: str, message: str, place: Dict) -> Dict:
@@ -326,7 +351,10 @@ class _LazyApp:
     async def __call__(self, scope, receive, send):
         if self._app is None:
             logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-            self._app = create_app()
+            # Built with the Portland module, which adds Portland per-house prices when
+            # models/real/portland.joblib exists and changes nothing else. Imported here to avoid a cycle.
+            from backend.app.portland import create_portland_app
+            self._app = create_portland_app()
         await self._app(scope, receive, send)
 
 
