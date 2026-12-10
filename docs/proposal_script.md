@@ -34,7 +34,7 @@ newest ones, and no house appears on both sides.
 
 On the newest 1,931 Seattle sales, which the models never saw, the city median is off by $517,088
 on average and location only by $363,904. With the house record, on almost the same 1,896 sales, the
-error drops to $155,032, a typical miss of 8.6 percent, so neighbouring houses finally get different
+error drops to $152,320, a typical miss of 8.6 percent, so neighbouring houses finally get different
 prices. Do photos add anything? On top
 of location only, a small but real gain: from $403,273 to $400,472. On top of the house record, no
 measurable difference. Recent photos did not help more than old ones.

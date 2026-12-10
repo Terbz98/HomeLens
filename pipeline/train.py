@@ -333,11 +333,16 @@ def _zip_median_predict(fit: pd.DataFrame, target: pd.DataFrame) -> np.ndarray:
 
 def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
                      feature_cols: Tuple[str, ...] = (),
-                     min_calibration_rows: int = MIN_CALIBRATION_ROWS) -> Tuple[Optional[Dict], Dict]:
+                     min_calibration_rows: int = MIN_CALIBRATION_ROWS,
+                     extra_train: Optional[pd.DataFrame] = None) -> Tuple[Optional[Dict], Dict]:
     """Train a per-house sale model with a date-ordered split.
 
     With feature_cols empty the model sees location and month only. With the
     house record columns it also sees the facts about the house.
+
+    extra_train: older sales (before the first of `sales`) that are only ever learned from. They join the
+    training split; the validation, calibration and test splits stay exactly as they are without them, and
+    an older sale of a house that is in one of those splits is left out, so no house is on both sides.
     """
     with_house = bool(feature_cols)
     main_key = "house_model" if with_house else "location_only"
@@ -347,6 +352,16 @@ def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
         return None, report
 
     df, removed = assign_time_splits(sales)
+    df["_extra"] = False
+    if extra_train is not None and len(extra_train):
+        held = set(df.loc[df["split"] != "train", "property_id"])
+        extra = extra_train[~extra_train["property_id"].isin(held)].copy()
+        extra["record_date"] = pd.to_datetime(extra["record_date"])
+        extra = extra[extra["record_date"] < df["record_date"].min()]
+        extra["split"] = "train"
+        extra["_extra"] = True
+        df = pd.concat([extra[df.columns.intersection(extra.columns)], df], ignore_index=True)
+        report["older_sales_added_to_training"] = int(len(extra))
     X = sale_matrix(df, feature_cols)
     y = df["price_usd"].to_numpy(dtype=float)
     split = df["split"].to_numpy()
@@ -370,7 +385,7 @@ def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
 
     # Step 2: refit on train + val, measure once on the test split.
     fit_mask = masks["train"] | masks["val"]
-    fit_df = df[fit_mask]
+    fit_df = df[fit_mask & ~df["_extra"].to_numpy()]   # baselines use the same years as before
     test_df = df[masks["test"]]
     model = candidates[chosen]().fit(X[fit_mask], y[fit_mask])
     test_pred = model.predict(X[masks["test"]])
@@ -891,7 +906,16 @@ def train_all(fixtures: bool, out_dir: Optional[Path] = None) -> Dict:
             house_sales = sale_history.add_previous_sale(house_sales, history, index, inputs["house"])
             columns = columns + tuple(sale_history.PREV_COLUMNS)
             counts["with_a_usable_previous_sale"] = int(house_sales["prev_sale_adj_log"].notna().sum())
-        house_bundle, metrics["seattle_house"] = train_sale_model(house_sales, inputs["history"], columns)
+            # Older Seattle sales (since 2015), learned from only; the test sales stay the same.
+            parcels = pd.read_csv(PROCESSED_DIR / "seattle_parcels.csv", dtype={"zip": str, "property_id": str})
+            older = sale_history.older_sales(history, parcels, pd.to_datetime(inputs["sales"]["record_date"]).min())
+            older["record_date"] = older["record_date"].dt.strftime("%Y-%m-%d")
+            older, _ = with_house_features(older, inputs["house"])
+            older = sale_history.add_previous_sale(older, history, index, inputs["house"])
+        else:
+            older = None
+        house_bundle, metrics["seattle_house"] = train_sale_model(house_sales, inputs["history"], columns,
+                                                                 extra_train=older)
         metrics["seattle_house"]["row_counts"] = counts
 
     # The served photo model sits on top of the best sale model the app can use for a house.

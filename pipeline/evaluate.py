@@ -100,6 +100,9 @@ def sale_section(report: Dict, title: str = "Seattle per-house sale price") -> L
         "Label: completed sale price of a single-family house (King County public record). %d sales." % report["n_rows"],
         "Inputs: %s." % ", ".join(report.get("inputs", [])),
     ]
+    if report.get("older_sales_added_to_training"):
+        lines.append("Older sales learned from only (since 2015, never in validation, calibration or test): %d."
+                     % report["older_sales_added_to_training"])
     counts = report.get("row_counts")
     if counts:
         lines.append("Sales with a complete house record: %d. Removed because the house was built or renovated in or "

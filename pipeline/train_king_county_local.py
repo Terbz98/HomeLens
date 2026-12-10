@@ -62,12 +62,20 @@ def _metrics(pred, y) -> Dict:
             "median_percent_error": _median_pct(pred, y)}
 
 
-def evaluate_and_train(sales, features, history, index):
+def evaluate_and_train(sales, features, history, index, parcels=None):
     df, counts = train.with_house_features(sales, features)
     df = sh.add_previous_sale(df, history, index, features)
     counts["with_a_usable_previous_sale"] = int(df["prev_sale_adj_log"].notna().sum())
     columns = tuple(house_features.FEATURE_COLUMNS) + tuple(sh.PREV_COLUMNS)
-    bundle, report = train.train_sale_model(df, None, columns)
+    older = None
+    if parcels is not None:
+        # Older sales (since 2015) of these cities' houses, learned from only; the test sales stay the same.
+        older = sh.older_sales(history, parcels, pd.to_datetime(sales["record_date"]).min())
+        older["record_date"] = older["record_date"].dt.strftime("%Y-%m-%d")
+        older, _ = train.with_house_features(older, features)
+        older = sh.add_previous_sale(older, history, index, features)
+        counts["older_sales_since_%d" % sh.OLDER_SALES_FROM] = int(len(older))
+    bundle, report = train.train_sale_model(df, None, columns, extra_train=older)
     if bundle is None:
         raise ValueError("too few sales to train the King County model")
     ev = bundle.pop("_eval")
@@ -133,6 +141,8 @@ def render(report: Dict) -> str:
         "scored on its newest sales, which no model saw.", "",
         "- Sales: %d (%d with a usable previous sale)" % (report["row_counts"]["kept"],
                                                          report["row_counts"]["with_a_usable_previous_sale"]),
+        "- Older sales learned from only (since 2015, never in validation, calibration or test): %d"
+        % report.get("older_sales_added_to_training", 0),
         "- Test sales: %d, from %s to %s" % (s["test"]["n"], s["test"]["from"], s["test"]["to"]),
         "- Settings chosen on validation: `%s`" % report["chosen_on_validation"],
         "- Houses in both training and test: %d" % report["houses_in_both_training_and_test"],
@@ -168,7 +178,9 @@ def main(processed: Path = PROCESSED_DIR, model_dir: Path = REAL_MODEL_DIR, repo
     history = sh.market_history(RAW_DIR)
     index = sh.zip_index(RAW_DIR, set(sales["zip"]) | set(parcels["zip"]))
     print("Training the King County model on %d sales" % len(sales))
-    bundle, report = evaluate_and_train(sales, features, history, index)
+    seattle_parcels = pd.read_csv(processed / "seattle_parcels.csv", dtype={"zip": str, "property_id": str})
+    all_parcels = pd.concat([seattle_parcels.assign(city="Seattle"), parcels], ignore_index=True)
+    bundle, report = evaluate_and_train(sales, features, history, index, all_parcels)
     zip_table = pd.read_csv(processed / "zip_values.csv", dtype={"zip": str})
     as_of = str(zip_table["zhvi_month"].iloc[0]) + "-01"
     table = houses_table(parcels, features, history, index, as_of)

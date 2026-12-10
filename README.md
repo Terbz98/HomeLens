@@ -191,7 +191,7 @@ and `python -m pipeline.embed_images --city san_francisco`, then rerun San Franc
 
 One model trained on the sales of Seattle and the seven other King County cities together, with the same
 inputs as the Seattle model: location, sale month, the county house record and the house's previous sale.
-Its typical miss on each city's newest sales is 4.2% (Auburn) to 9.5% (Kirkland); see
+Its typical miss on each city's newest sales is 4.4% (Auburn) to 8.8% (Bellevue); see
 [docs/king_county_local_evaluation.md](docs/king_county_local_evaluation.md). Build it after the standard
 real-data pipeline:
 
@@ -205,6 +205,12 @@ python -m pipeline.train_king_county_local
 
 This writes `models/real/king_county_local.joblib`. The backend prefers it over the ZIP-relative model
 below when both exist.
+
+**Older sales.** The Seattle model and this one also learn from older open-market sales since 2015
+(24,038 in Seattle, 50,948 for the King County model). They are used for learning only, so the test sales
+stay the same; they lowered the average error (Seattle $165,209 to $156,087 and the seven cities $137,050
+to $129,705 on the King County model's test sales, both beyond what resampling can explain) and left the
+typical miss about the same.
 
 **Previous sale.** The Seattle model and this one also use the house's previous open-market sale since
 2000, moved forward by the ZIP's Zillow index (`pipeline/sale_history.py`). Only sales before the one
