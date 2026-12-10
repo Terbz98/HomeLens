@@ -249,3 +249,34 @@ def test_synthetic_models_cannot_be_served_as_real_or_the_reverse(package):
     result = demo.estimate(47.66, -122.34, SEATTLE, "seattle")
     assert all(c["kind"] == "demo" for c in result["estimates"])
     assert result["limitations"][0].startswith("DEMO MODE")
+
+
+class Echo:
+    """Returns the first input it gets (latitude) times 10,000, so the test can see the row it was given."""
+    def predict(self, X):
+        return np.array([X[0][0] * 10000.0])
+
+
+def test_king_county_model_prices_a_house_from_its_own_row(package):
+    import pandas as pd
+
+    from backend.app.estimator import previous_sale_text
+    from core import zip_relative as zrel
+    record = dict(RECORD, prev_sale_adj_log=13.5, years_since_prev_sale=5.8)
+    houses = pd.DataFrame([dict(record, property_id="1111111111", zip="98004", city_id="bellevue",
+                                lat=60.0, lon=-122.2)]).set_index("property_id")
+    city = {"id": "bellevue", "name": "Bellevue", "state": "WA", "model": zrel.MODEL_KIND, "per_house_sales": False,
+            "role": "local", "test_sales": 400, "test_mae_usd": 230000.0, "zillow_mae_usd": 630000.0,
+            "test_median_percent_error": 8.4, "measured_coverage_on_test": 0.76}
+    kc = {"local": {"model": Echo(), "feature_cols": list(houses.columns.drop(["zip", "city_id", "lat", "lon"])),
+                    "time_index": 1.0},
+          "interval": INTERVAL, "cities": [city], "houses": houses, "sales_from": "2023-11-05", "sales_to": "2026-11-04",
+          "synthetic_training_data": False}
+    est = Estimator(make_bundle(), NoImageryProvider(), package, False, king_county=kc)
+    result = est.estimate(47.61, -122.2, city, "seattle", property_id="1111111111")
+    buy = card(result, "buy_unfurnished")
+    assert buy["amount_usd"] == 600000                         # latitude 60 from the house's own row, times 10,000
+    assert "typical miss was 8.4%" in buy["explanation"]
+    assert "previous sale, about 6 years earlier" in buy["explanation"]
+    assert "76%" in buy["interval_note"]
+    assert previous_sale_text({"prev_sale_adj_log": float("nan"), "years_since_prev_sale": float("nan")}) == ""

@@ -18,6 +18,8 @@ import numpy as np
 from core import house_features
 
 ARTIFACT_FILE = "king_county_cities.joblib"
+# Preferred when present: one model trained on King County's own sales (pipeline/train_king_county_local.py).
+LOCAL_ARTIFACT_FILE = "king_county_local.joblib"
 MODEL_KIND = "zip_relative"
 ZIP_LEVEL = "log_zip_value"
 
@@ -43,6 +45,15 @@ def predict(artifact: Dict, property_id: Optional[str]) -> Optional[Dict]:
     found = house(artifact, property_id)
     if found is None:
         return None
+    local = artifact.get("local")
+    if local is not None:
+        # The King County model: location, month, house record and previous sale, like the Seattle model.
+        row = [float(found["row"]["lat"]), float(found["row"]["lon"]), local["time_index"]]
+        row += [float(found["row"][c]) for c in local["feature_cols"]]
+        price = float(local["model"].predict(np.array([row], dtype=float))[0])
+        if not math.isfinite(price):
+            return None
+        return {**found, "kind": "local", "price": price}
     zip_value = artifact["zip_values"].get(found["zip"])
     if not zip_value or not (zip_value["zhvi_usd"] > 0):
         return None

@@ -13,7 +13,7 @@ of current market prices. They are not appraisals, forecasts or guarantees.
 
 **Supported:** detached single-family homes in Seattle, San Francisco and Portland, plus seven more
 King County cities (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline) once their model is
-built (see "ZIP-relative model" below). Anything else is reported as unsupported.
+built (see "King County model" below). Anything else is reported as unsupported.
 
 **You never enter** bedrooms, bathrooms, floor area or interior details. In Seattle, San Francisco
 and Portland the app looks these up in the public county record for the house you confirmed, so two
@@ -24,7 +24,7 @@ exists. The side panel also draws a small map of the block with the house you pi
 
 | Estimate | Seattle | San Francisco, Portland | Other King County cities |
 |---|---|---|---|
-| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Per-house model trained on that city's sale records and county house records, once their models are built (see below). Area-level (Zillow ZIP values) when the address matches no county house | Seattle-trained ZIP-relative model: the ZIP's Zillow value times how much more or less this house is worth, from its county record. Area-level when the address matches no county house |
+| Buy, without furniture | Per-house model trained on real King County sale records, using the house's location, its county record and a street photo | Per-house model trained on that city's sale records and county house records, once their models are built (see below). Area-level (Zillow ZIP values) when the address matches no county house | King County model trained on the sales of Seattle and these cities, from the house's location, county record and previous sale (falls back to the Seattle-trained ZIP-relative model when only that is built). Area-level when the address matches no county house |
 | Rent, without furniture | House-price-based scenario when house information or a photo is available; otherwise Zillow ZIP rent index | House-price-based scenario when the buy price is per-house; otherwise area-level | House-price-based scenario when the buy price is per-house; otherwise area-level |
 | Buy, with furniture | The number above plus the assumed resale value of one fixed furniture package | same | same |
 | Rent, with furniture | The number above plus a scenario amount per month | same | same |
@@ -164,6 +164,29 @@ unmatched address or incomplete record uses the area estimate.
 
 If you have a Mapillary token, use `python -m pipeline.fetch_images --city san_francisco --houses 1123`
 and `python -m pipeline.embed_images --city san_francisco`, then rerun San Francisco training.
+
+### King County model (the seven cities)
+
+One model trained on the sales of Seattle and the seven other King County cities together, with the same
+inputs as the Seattle model: location, sale month, the county house record and the house's previous sale.
+Its typical miss on each city's newest sales is 4.2% (Auburn) to 9.5% (Kirkland); see
+[docs/king_county_local_evaluation.md](docs/king_county_local_evaluation.md). Build it after the standard
+real-data pipeline:
+
+```bash
+python -m pipeline.king_county_cities --download
+```
+
+```bash
+python -m pipeline.train_king_county_local
+```
+
+This writes `models/real/king_county_local.joblib`. The backend prefers it over the ZIP-relative model
+below when both exist.
+
+**Previous sale.** The Seattle model and this one also use the house's previous open-market sale since
+2000, moved forward by the ZIP's Zillow index (`pipeline/sale_history.py`). Only sales before the one
+being priced are used, and a sale is ignored when the house was rebuilt or renovated after it.
 
 ### ZIP-relative model (works in any city)
 
@@ -345,7 +368,7 @@ It does not ask for `tabs`, `history`, `activeTab`, `storage` or access to all s
   record, and only after their pipelines have been run; otherwise they are area-level figures. San
   Francisco has too few confirmed sales to measure a price range, so none is shown there. House-specific rent uses a local rent-to-price ratio when a house-specific purchase estimate uses building information; it is not validated on individual rent contracts.
 - Location alone is a weak predictor of one house's price. In Seattle the county house record fixes
-  most of that (median error 9.2% instead of 20.6%). Outside Seattle there is no house record. See
+  most of that (median error 8.6% instead of 20.6%). Outside Seattle there is no house record. See
   [docs/evaluation.md](docs/evaluation.md).
 - Property type is confirmed by you. HomeLens does not detect it.
 - Street photos add a small measurable gain over location alone, but no measurable gain once the

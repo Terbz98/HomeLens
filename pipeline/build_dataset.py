@@ -255,6 +255,15 @@ def main() -> int:
     print("Building per-house facts from King County building and parcel records")
     features = house_features.read_king_county(RAW_DIR)
     features = features[features.index.isin(parcels["property_id"])]
+    # Each house's previous sale, moved to the latest Zillow month, for pricing it now (pipeline/sale_history.py).
+    from pipeline import sale_history
+    history = sale_history.market_history(RAW_DIR)
+    zips = dict(zip(parcels["property_id"], parcels["zip"]))
+    index = sale_history.zip_index(RAW_DIR, set(zips.values()))
+    as_of = zip_table["zhvi_month"].iloc[0] + "-01"
+    frame = pd.DataFrame({"property_id": features.index, "zip": features.index.map(zips)})
+    prev = sale_history.latest_previous_sale(frame, history, index, as_of, features)
+    features = features.join(prev)
     features.to_csv(PROCESSED_DIR / "seattle_house_features.csv")
     report["seattle_house_features"] = {
         "parcels": int(len(parcels)),

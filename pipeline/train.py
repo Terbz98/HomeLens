@@ -43,7 +43,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from core import house_features
 from core.embed import DEFAULT_ENCODER, ENCODERS
 from core.features import FEATURE_VERSION, month_index_from_dates, to_xyz_km, xyz_only
-from core.paths import DEMO_MODEL_DIR, FIXTURES_DIR, PROCESSED_DIR, REAL_MODEL_DIR, REPORTS_DIR
+from core.paths import DEMO_MODEL_DIR, FIXTURES_DIR, PROCESSED_DIR, RAW_DIR, REAL_MODEL_DIR, REPORTS_DIR
 
 SEED = 0
 AREA_K_VALUES = (2, 3, 4, 5, 6, 8, 10)
@@ -881,8 +881,16 @@ def train_all(fixtures: bool, out_dir: Optional[Path] = None) -> Dict:
     if inputs["sales"] is not None and inputs["house"] is not None:
         print("Training Seattle model with the house record")
         house_sales, counts = with_house_features(inputs["sales"], inputs["house"])
-        house_bundle, metrics["seattle_house"] = train_sale_model(house_sales, inputs["history"],
-                                                                 tuple(house_features.FEATURE_COLUMNS))
+        columns = tuple(house_features.FEATURE_COLUMNS)
+        if not fixtures and "prev_sale_adj_log" in inputs["house"].columns:
+            # The house's previous sale before each training sale (pipeline/sale_history.py).
+            from pipeline import sale_history
+            history = sale_history.market_history(RAW_DIR)
+            index = sale_history.zip_index(RAW_DIR, house_sales["zip"].unique())
+            house_sales = sale_history.add_previous_sale(house_sales, history, index, inputs["house"])
+            columns = columns + tuple(sale_history.PREV_COLUMNS)
+            counts["with_a_usable_previous_sale"] = int(house_sales["prev_sale_adj_log"].notna().sum())
+        house_bundle, metrics["seattle_house"] = train_sale_model(house_sales, inputs["history"], columns)
         metrics["seattle_house"]["row_counts"] = counts
 
     # The served photo model sits on top of the best sale model the app can use for a house.

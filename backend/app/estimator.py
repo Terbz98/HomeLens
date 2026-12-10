@@ -29,6 +29,17 @@ NO_RANGE_SCENARIO = "No range is shown because the furniture amount is an assump
 NO_RANGE_FEW_ROWS = "A reliable range is unavailable because there were too few rows to calibrate one."
 
 
+def previous_sale_text(record: Optional[Dict]) -> str:
+    """'its previous sale, about 6 years earlier, moved forward by local price changes', or ''."""
+    if not record:
+        return ""
+    years = record.get("years_since_prev_sale")
+    if years is None or not math.isfinite(years) or not math.isfinite(record.get("prev_sale_adj_log", float("nan"))):
+        return ""
+    return ("its previous sale, about %d year%s earlier, moved forward by local price changes"
+            % (max(1, round(years)), "" if round(years) <= 1 else "s"))
+
+
 def _round_to(value: float, step: int) -> int:
     return int(round(value / step) * step)
 
@@ -72,8 +83,12 @@ class Estimator:
         table = house_features.load_table(house_features_path) if house_features_path else None
         candidate = Path(model_dir) / "san_francisco.joblib"
         sf = joblib.load(candidate) if bundle and san_francisco_preview and not demo and candidate.is_file() else None
-        kc_path = Path(model_dir) / zrel.ARTIFACT_FILE
-        kc = joblib.load(kc_path) if bundle and not demo and kc_path.is_file() else None
+        kc = None
+        for name in (zrel.LOCAL_ARTIFACT_FILE, zrel.ARTIFACT_FILE):   # the local King County model first
+            kc_path = Path(model_dir) / name
+            if bundle and not demo and kc_path.is_file():
+                kc = joblib.load(kc_path)
+                break
         return cls(bundle, provider, package, demo, house_table=table, photo_mode=photo_mode, san_francisco=sf,
                    king_county=kc)
 
@@ -237,9 +252,24 @@ class Estimator:
         }
 
     def _zip_relative_buy(self, city: Dict, found: Dict) -> Tuple[Optional[int], str, Optional[Dict], str]:
-        """Buy price, explanation, range and range note from the ZIP-relative model."""
+        """Buy price, explanation, range and range note from the ZIP-relative or the King County model."""
         price = found["price"]
         buy = _round_to(price, 1000) if is_valid_price(price, *SALE_PRICE_LIMITS) else None
+        if found.get("kind") == "local":
+            inputs = "its location and its county record (%s)" % house_features.describe(found["record"])
+            prev = previous_sale_text(found["record"])
+            text = ("Predicted for this house by a model trained on real King County sales, including %s's own. "
+                    "Inputs: %s%s. In testing on recent %s sales the typical miss was %.1f%% (average $%s), "
+                    "against $%s for the Zillow ZIP value alone."
+                    % (city["name"], inputs, " and " + prev if prev else "", city["name"],
+                       city["test_median_percent_error"], format(int(round(city["test_mae_usd"])), ","),
+                       format(int(round(city["zillow_mae_usd"])), ",")))
+            spec = (dict(self.king_county["interval"], measured_coverage_on_test=city["measured_coverage_on_test"])
+                    if self.king_county.get("interval") and city.get("measured_coverage_on_test") is not None else None)
+            interval = self._interval(buy, spec) if buy and spec else None
+            note = ("About %.0f%% of recent %s sales sold inside a range this wide (target 80%%)."
+                    % (100 * city["measured_coverage_on_test"], city["name"]) if interval else NO_RANGE_FEW_ROWS)
+            return buy, text, interval, note
         share = math.exp(found["log_ratio"]) - 1
         text = ("Predicted for this house by a model trained on Seattle sales, because %s has no model of its own. "
                 "From its county record (%s) and how it compares with the typical house in ZIP %s and its %d nearest "
@@ -291,10 +321,17 @@ class Estimator:
                                                                   "so the visible exterior was not analyzed."}
                           if use_image else {"status": "not_requested",
                                              "message": "You asked for a location-only estimate."})
-            sale_period = "Model trained on Seattle sales; Zillow ZIP value for %s" % zip_relative["zip_month"]
-            limitations.append("This city has no model trained on its own sales. The price comes from a model trained "
-                               "on Seattle sales, applied to this city's Zillow ZIP value. Facts about the house come "
-                               "from the King County record for this parcel, not from an inspection.")
+            if zip_relative.get("kind") == "local":
+                sale_period = "King County sales from %s to %s" % (self.king_county["sales_from"],
+                                                                    self.king_county["sales_to"])
+                limitations.append("Facts about the house come from the King County record for this parcel, not "
+                                   "from an inspection. The record can be out of date.")
+            else:
+                sale_period = "Model trained on Seattle sales; Zillow ZIP value for %s" % zip_relative["zip_month"]
+                limitations.append("This city has no model trained on its own sales. The price comes from a model "
+                                   "trained on Seattle sales, applied to this city's Zillow ZIP value. Facts about "
+                                   "the house come from the King County record for this parcel, not from an "
+                                   "inspection.")
             attributions.append("House record: King County Department of Assessments.")
         elif has_house_model and (record is not None or not is_sf) and not zrel.is_zip_relative_city(city):
             if record is not None:
@@ -327,6 +364,9 @@ class Estimator:
             if record is not None:
                 facts = house_features.describe_san_francisco(record) if is_sf else house_features.describe(record)
                 inputs.append("its county record (%s)" % facts)
+                prev = previous_sale_text(record)
+                if prev:
+                    inputs.append(prev)
             if factor is not None:
                 inputs.append("a licensed street photo")
             buy_text = ("Predicted for this house from real %s sale records. Inputs: %s."

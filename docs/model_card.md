@@ -12,9 +12,10 @@ public record of the building (living area, grade, age, condition, rooms, lot, v
 exists, a licensed street photo. Elsewhere it uses location only.
 
 Seven more King County cities (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline) are served
-by the ZIP-relative model when `pipeline.king_county_serving` has been run: a model trained on Seattle
-sales that predicts how much more or less a house is worth than the Zillow value of its ZIP, from the
-county record. Its measured accuracy is in [zip_relative_evaluation.md](zip_relative_evaluation.md).
+by a King County model trained on the sales of Seattle and these cities together, once
+`pipeline.train_king_county_local` has been run; its typical miss per city is 4.2% to 9.5%, in
+[king_county_local_evaluation.md](king_county_local_evaluation.md). Without it they fall back to the
+ZIP-relative model trained on Seattle only ([zip_relative_evaluation.md](zip_relative_evaluation.md)).
 
 Not for: appraisals, lending or insurance decisions, price forecasts, other property types, other
 cities, or anything where a wrong number has real consequences.
@@ -26,6 +27,7 @@ cities, or anything where a wrong number has real consequences.
 | Latitude and longitude of the confirmed house | Yes |
 | Month (for the Seattle sale models) | Yes |
 | King County record of the house: living area, building grade, year built and renovated, condition, bedrooms, bathrooms, stories, finished basement, number of buildings, lot size, view, waterfront | Seattle, when the confirmed house matches a county parcel. The user never types these |
+| The house's previous open-market sale since 2000, moved forward by the ZIP's Zillow index, and how long ago it was | Seattle and the other King County cities, when the house sold before. Only sales before the one being priced are used |
 | Licensed street photo of the exterior (Mapillary) | Seattle, when a photo exists. Its measured effect is shown next to the estimate |
 | Listing text, price tags or watermarks in images | No |
 | Anything about the people who live there | No |
@@ -37,7 +39,7 @@ cities, or anything where a wrong number has real consequences.
 | Area sale model | Zillow ZIP home value, single-family, 2026-09 | 430 ZIPs in the three metro areas | Distance-weighted nearest neighbors on location |
 | Area rent model | Zillow ZIP rent index, all home types, 2026-09 | 328 ZIPs | Distance-weighted nearest neighbors on location |
 | Seattle location-only sale model (used when no county record matches) | Completed sale price, King County record | 9,652 sales, 2023-11-05 to 2026-11-04 | Distance-weighted nearest neighbors on location |
-| Seattle house-record sale model (used by the app) | Same sales | 9,475 sales | Gradient boosted trees on location, month and the house record |
+| Seattle house-record sale model (used by the app) | Same sales | 9,475 sales | Gradient boosted trees on location, month, the house record and the previous sale |
 | Seattle photo model (used by the app on top of the house-record model) | Same sales, houses with a matched photo | 5,479 sales | Fixed ConvNeXt-Tiny photo embedding, PCA, ridge regression on what the house-record model missed |
 
 Each model is compared against simple baselines. The choice between candidates is made on validation
@@ -52,12 +54,15 @@ data or by cross-validation on training rows, never on the test data.
 | Baseline: city median | $511,161 | $906,039 |
 | Baseline: ZIP median of past sales | $439,296 | $808,971 |
 | Location only, same rows | $359,220 | $662,583 |
-| Location plus house record (chosen model) | $163,388 | $313,307 |
+| Location plus house record and previous sale (chosen model) | $155,032 | $292,539 |
 
-The median error is 9.2% of the sale price, against 20.6% for location only. On the 1,629 test sales
+The median error is 8.6% of the sale price, against 20.6% for location only. On the 1,629 test sales
 where Zillow has a ZIP value for the sale month, that ZIP value is off by $486,713 on average and the
-house-record model by $162,883. The 80% price range is plus or minus 19.3%, and it held the real
-price for 81.3% of the test sales.
+house-record model by $153,946. The 80% price range is plus or minus 17.7%, and it held the real
+price for 80.2% of the test sales.
+
+2,141 of the 9,475 sales had a usable earlier sale of the same house. Adding it lowered the typical
+miss from 9.2% to 8.6% on the same test sales (measured before it was added to the app).
 
 177 sales were left out because the house was built or renovated in or after the year it sold: the
 county record shows today's building, which is not the one that was sold.
@@ -117,9 +122,9 @@ small real gain.
 
 | Encoder | Without photo | With photo | Result |
 |---|---:|---:|---|
-| ResNet18 | $175,673 | $176,741 | No measurable difference |
-| ConvNeXt-Tiny (chosen) | $175,673 | $175,336 | No measurable difference |
-| Harris corners (DSP Lab 7) | $175,673 | $177,869 | The photo model is worse |
+| ResNet18 | $165,879 | $167,195 | No measurable difference |
+| ConvNeXt-Tiny (chosen) | $165,879 | $166,027 | No measurable difference |
+| Harris corners (DSP Lab 7) | $165,879 | $166,988 | The photo model is worse |
 
 Once the model knows the living area, grade and age, the photo adds nothing measurable. A plausible
 reading (the author's, not tested): what the photo can show, such as size and how new and well kept
@@ -128,7 +133,7 @@ a house looks, is already in the record.
 **How the app uses it.** The photo model is used whenever a photo is found (setting
 `HOMELENS_PHOTO_MODEL=on`, the default), and the panel shows the photo and this test result next to
 the estimate. With `HOMELENS_PHOTO_MODEL=auto` it is used only if it lowered the calibration error by
-at least 2%. It lowered it by 0.62%, so in that mode it would not be used.
+at least 2%. It lowered it by 0.79%, so in that mode it would not be used.
 
 **Area experiment (not used by the app).** 463 photos near random spots in the three cities, each
 labeled with its ZIP's Zillow value, with whole ZIPs held out. Typical home value: location only
@@ -142,10 +147,10 @@ house-record model):
 
 | Photos taken | Sales | Without photo | With photo | Result |
 |---|---:|---:|---:|---|
-| Within 3 years of the sale | 796 | $149,803 | $149,840 | No measurable difference |
-| 3 to 5 years | 1,495 | $157,413 | $156,243 | No measurable difference |
-| More than 5 years | 3,188 | $142,107 | $141,631 | No measurable difference |
-| Within 3 years, photo model trained on those photos only | 796 | $149,803 | $150,424 | No measurable difference |
+| Within 3 years of the sale | 796 | $150,371 | $150,741 | No measurable difference |
+| 3 to 5 years | 1,495 | $153,303 | $151,726 | No measurable difference |
+| More than 5 years | 3,188 | $140,307 | $140,027 | No measurable difference |
+| Within 3 years, photo model trained on those photos only | 796 | $150,371 | $151,871 | No measurable difference |
 
 Recent photos did not help more than old ones.
 
@@ -157,7 +162,7 @@ on houses. Much of a house's price comes from its interior, which no street phot
 
 - **Seattle buy price:** split conformal range. The relative errors on a calibration split set the
   width, and coverage is measured on the test split. Each Seattle model has its own range (house
-  record: plus or minus 19.3%; with a photo: plus or minus 18.8%; location only: plus or minus
+  record: plus or minus 17.7%; with a photo: plus or minus 17.5%; location only: plus or minus
   38.0%). The details are in evaluation.md under "Prediction range".
 - **San Francisco and Portland buy price, and all rents:** no range. These are area-level figures
   and there are no per-house labels to check a range against. The app says a reliable range is

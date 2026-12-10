@@ -1,0 +1,194 @@
+"""One house-price model for King County, trained on the county's own sales, served in seven more cities.
+
+Usage (after pipeline.build_dataset and pipeline.king_county_cities):
+    python -m pipeline.train_king_county_local
+
+The Seattle model learns from Seattle sales only, and the ZIP-relative model (pipeline/train_zip_relative.py)
+carries it to other cities. This model instead learns from the sales of Seattle and of the seven other cities
+together (Auburn, Bellevue, Kent, Kirkland, Redmond, Renton, Shoreline), with the same inputs as the Seattle
+model: location, sale month, the county house record and the house's previous sale (pipeline/sale_history.py).
+
+Same rules as every other model here: sales split by date (oldest to newest: train, validation,
+calibration, test), no house on both sides, settings chosen on validation, the range sized on calibration,
+and each city scored once on its newest sales. On the same test sales it is compared with the Zillow ZIP
+value of the sale month and with a model trained on the Seattle part only.
+
+Outputs:
+    models/real/king_county_local.joblib       read by the backend; preferred over king_county_cities.joblib
+    reports/king_county_local_evaluation.json
+    docs/king_county_local_evaluation.md       generated, do not edit by hand
+"""
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from core import house_features
+from core import zip_relative as zrel
+from core.paths import PROCESSED_DIR, RAW_DIR, REAL_MODEL_DIR, REPORTS_DIR, ROOT
+from pipeline import sale_history as sh
+from pipeline import train
+from pipeline.king_county_serving import zip_cities
+
+ARTIFACT_FILE = "king_county_local.joblib"
+CITIES = ["Auburn", "Bellevue", "Kent", "Kirkland", "Redmond", "Renton", "Shoreline"]
+
+
+def load(processed: Path):
+    seattle = pd.read_csv(processed / "seattle_sales.csv", dtype={"zip": str, "property_id": str}).assign(city="Seattle")
+    others = pd.read_csv(processed / "test_city_sales.csv", dtype={"zip": str, "property_id": str})
+    sales = pd.concat([seattle, others[seattle.columns]], ignore_index=True)
+    features = pd.concat([house_features.load_table(processed / "test_city_house_features.csv"),
+                          house_features.load_table(processed / "seattle_house_features.csv")
+                          [house_features.FEATURE_COLUMNS]])
+    features = features[~features.index.duplicated()]
+    parcels = pd.read_csv(processed / "test_city_parcels.csv", dtype={"zip": str, "property_id": str})
+    return sales, features, parcels
+
+
+def _median_pct(pred, y):
+    return round(100 * float(np.median(np.abs(pred - y) / y)), 2)
+
+
+def _metrics(pred, y) -> Dict:
+    return {"n": int(len(y)), "mae": round(float(np.mean(np.abs(pred - y))), 2),
+            "median_percent_error": _median_pct(pred, y)}
+
+
+def evaluate_and_train(sales, features, history, index):
+    df, counts = train.with_house_features(sales, features)
+    df = sh.add_previous_sale(df, history, index, features)
+    counts["with_a_usable_previous_sale"] = int(df["prev_sale_adj_log"].notna().sum())
+    columns = tuple(house_features.FEATURE_COLUMNS) + tuple(sh.PREV_COLUMNS)
+    bundle, report = train.train_sale_model(df, None, columns)
+    if bundle is None:
+        raise ValueError("too few sales to train the King County model")
+    ev = bundle.pop("_eval")
+    masks, test = ev["masks"], ev["masks"]["test"]
+    rows = ev["df"][test].reset_index(drop=True)
+    y = ev["y"][test]
+    pred = ev["test_predictions"]["house_model"]
+    fit_seattle = (masks["train"] | masks["val"]) & (ev["df"]["city"] == "Seattle").to_numpy()
+    seattle_only = train.house_candidates()[report["chosen_on_validation"]]().fit(ev["X"][fit_seattle], ev["y"][fit_seattle])
+    pred_seattle_only = seattle_only.predict(ev["X"][test])
+    zillow = sh._index_value(index, rows["zip"], rows["record_date"])
+    half = report["interval"].get("relative_half_width")
+    per_city = {}
+    for city in ["Seattle"] + CITIES:
+        m = (rows["city"] == city).to_numpy()
+        z = m & np.isfinite(zillow)
+        per_city[city] = {
+            "test_sales": int(m.sum()),
+            "from": str(rows.loc[m, "record_date"].min())[:10], "to": str(rows.loc[m, "record_date"].max())[:10],
+            "king_county_model": _metrics(pred[m], y[m]),
+            "seattle_only_model": _metrics(pred_seattle_only[m], y[m]),
+            "zillow_zip_value_same_month": _metrics(zillow[z], y[z]),
+            "range_coverage_on_test": (round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= half)), 4)
+                                       if half else None),
+        }
+    report["row_counts"] = counts
+    report["per_city"] = per_city
+    return bundle, report
+
+
+def houses_table(parcels, features, history, index, as_of):
+    parcels = parcels.drop_duplicates("property_id")
+    table = parcels.merge(features, left_on="property_id", right_index=True, how="inner")
+    table = table.dropna(subset=house_features.FEATURE_COLUMNS)
+    table = table[table["living_sqft"] > 0]
+    prev = sh.latest_previous_sale(table[["property_id", "zip"]], history, index, as_of, features)
+    table = table.set_index("property_id").join(prev)
+    return table
+
+
+def render(report: Dict) -> str:
+    def money(v):
+        return "${:,.0f}".format(v)
+    s = report["splits"]
+    lines = [
+        "# King County model: evaluation report", "",
+        "Generated by `python -m pipeline.train_king_county_local`. Do not edit by hand.", "",
+        "One model trained on the sales of Seattle and seven other King County cities together, with location, "
+        "sale month, the county house record and the house's previous sale. Sales are split by date; each city is "
+        "scored on its newest sales, which no model saw.", "",
+        "- Sales: %d (%d with a usable previous sale)" % (report["row_counts"]["kept"],
+                                                         report["row_counts"]["with_a_usable_previous_sale"]),
+        "- Test sales: %d, from %s to %s" % (s["test"]["n"], s["test"]["from"], s["test"]["to"]),
+        "- Settings chosen on validation: `%s`" % report["chosen_on_validation"],
+        "- Houses in both training and test: %d" % report["houses_in_both_training_and_test"],
+        "",
+        "Median % error is the typical miss: half the houses are closer than this.", "",
+        "| City | Test sales | King County model | Model trained on Seattle only | Zillow ZIP value | Range coverage (target 80%) |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for city, r in report["per_city"].items():
+        k, o, z = r["king_county_model"], r["seattle_only_model"], r["zillow_zip_value_same_month"]
+        lines.append("| %s | %d | %.1f%% (%s) | %.1f%% (%s) | %.1f%% (%s) | %s |" % (
+            city, r["test_sales"], k["median_percent_error"], money(k["mae"]), o["median_percent_error"],
+            money(o["mae"]), z["median_percent_error"], money(z["mae"]),
+            "%.1f%%" % (100 * r["range_coverage_on_test"]) if r["range_coverage_on_test"] is not None else "n/a"))
+    interval = report["interval"]
+    lines += ["", "Each cell is the median % error, with the average dollar error in brackets.", ""]
+    if "relative_half_width" in interval:
+        lines += ["Price range: plus or minus %.1f%%, sized on the calibration sales; it held %.1f%% of all test "
+                  "sales (target 80%%)." % (100 * interval["relative_half_width"],
+                                           100 * interval["measured_coverage_on_test"]), ""]
+    lines += ["The app serves this model in the seven cities. Seattle keeps its own model, which was slightly "
+              "better there (see evaluation.md).", ""]
+    return "\n".join(lines)
+
+
+def main(processed: Path = PROCESSED_DIR, model_dir: Path = REAL_MODEL_DIR, reports: Path = REPORTS_DIR) -> int:
+    sales, features, parcels = load(processed)
+    history = sh.market_history(RAW_DIR)
+    index = sh.zip_index(RAW_DIR, set(sales["zip"]) | set(parcels["zip"]))
+    print("Training the King County model on %d sales" % len(sales))
+    bundle, report = evaluate_and_train(sales, features, history, index)
+    zip_table = pd.read_csv(processed / "zip_values.csv", dtype={"zip": str})
+    as_of = str(zip_table["zhvi_month"].iloc[0]) + "-01"
+    table = houses_table(parcels, features, history, index, as_of)
+    cities = []
+    names = dict(zip(parcels["city_id"], parcels["city"]))
+    for city_id, name in sorted(names.items()):
+        r = report["per_city"].get(name)
+        if r is None:
+            continue
+        cities.append({
+            "id": city_id, "name": name, "state": "WA", "model": zrel.MODEL_KIND, "per_house_sales": False,
+            "role": "local", "test_sales": r["test_sales"],
+            "test_mae_usd": r["king_county_model"]["mae"], "zillow_mae_usd": r["zillow_zip_value_same_month"]["mae"],
+            "test_median_percent_error": r["king_county_model"]["median_percent_error"],
+            "measured_coverage_on_test": r["range_coverage_on_test"],
+        })
+    keep = {c["id"] for c in cities}
+    table = table[table["city_id"].isin(keep)]
+    artifact = {
+        "local": {"model": bundle["model"], "feature_cols": bundle["feature_cols"], "time_index": bundle["time_index"]},
+        "interval": bundle["interval"],
+        "cities": cities,
+        "zip_cities": zip_cities(parcels[parcels["city_id"].isin(keep)]),
+        "houses": table,
+        "parcels": table.reset_index()[["property_id", "address", "zip", "lat", "lon"]],
+        "sales_from": report["splits"]["train"]["from"], "sales_to": report["splits"]["test"]["to"],
+        "previous_sale_month": as_of[:7],
+        "built_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "synthetic_training_data": False,
+    }
+    model_dir.mkdir(parents=True, exist_ok=True)
+    joblib.dump(artifact, model_dir / ARTIFACT_FILE, compress=3)
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "king_county_local_evaluation.json").write_text(json.dumps(report, indent=2, default=str) + "\n",
+                                                               encoding="utf-8")
+    (ROOT / "docs" / "king_county_local_evaluation.md").write_text(render(report), encoding="utf-8")
+    print(render(report))
+    print("Saved %s: %d houses in %s." % (model_dir / ARTIFACT_FILE, len(table), ", ".join(c["name"] for c in cities)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
