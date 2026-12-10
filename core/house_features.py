@@ -98,7 +98,8 @@ def lookup(table: Optional[pd.DataFrame], property_id: Optional[str], feature_co
     row = table.loc[property_id]
     if isinstance(row, pd.DataFrame):
         row = row.iloc[0]
-    values = {c: float(row[c]) for c in feature_columns}
+    optional = ("prev_sale_adj_log", "years_since_prev_sale")
+    values = {c: float(row[c]) for c in feature_columns if c not in optional}
     if not all(np.isfinite(v) for v in values.values()) or values["living_sqft"] <= 0:
         return None
     # The previous-sale clue (pipeline/sale_history.py) is added when the table has it. It may be empty.

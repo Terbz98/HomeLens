@@ -10,7 +10,14 @@ from core.paths import PROCESSED_DIR, RAW_DIR, REAL_MODEL_DIR, REPORTS_DIR
 from pipeline.build_dataset import read_zillow_zip_file
 from pipeline.embed_images import embeddings_path
 from pipeline.san_francisco import FEATURE_COLUMNS, SALES_SOURCE
+from pipeline import sale_history as sh
+from pipeline import san_francisco_values as sfv
 from pipeline.train import error_metrics, sale_candidates, train_photo_models, train_sale_model
+
+
+def area_month(model_dir: Path) -> str:
+    """The Zillow month the app prices houses at, from the trained bundle (for example 2026-09)."""
+    return joblib.load(model_dir / "bundle.joblib")["manifest"]["data_period"]["area_sale_month"]
 
 
 def _zillow_history(zips: pd.Series, raw: Path = RAW_DIR) -> pd.DataFrame:
@@ -41,7 +48,19 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
     parcels = pd.read_csv(processed / "san_francisco_parcels.csv", dtype=csv_types)
     history = _zillow_history(sales["zip"])
     area = joblib.load(model_dir / "bundle.joblib")["area_sale"]
-    candidate, report = train_sale_model(sales, history, FEATURE_COLUMNS)
+    columns = FEATURE_COLUMNS
+    values_found = sfv.path_for(RAW_DIR, sfv.LAST_ROLL).exists()
+    if values_found:
+        # The previous-sale clue from the Assessor's roll of the year before each sale (pipeline/san_francisco_values.py).
+        values = sfv.read_values(RAW_DIR)
+        index = sh.zip_index(RAW_DIR, set(sales["zip"]) | set(parcels["zip"]))
+        sales = sfv.add_clue(sales, values, index)
+        columns = tuple(FEATURE_COLUMNS) + tuple(sh.PREV_COLUMNS)
+        now = parcels.drop_duplicates("property_id")[["property_id", "zip"]].assign(
+            record_date=str(area_month(model_dir)) + "-01")
+        clue = sfv.add_clue(now, values, index).set_index("property_id")[list(sh.PREV_COLUMNS)]
+        houses = houses.join(clue)
+    candidate, report = train_sale_model(sales, history, columns)
     if candidate is None:
         raise ValueError("Too few completed sales to train and test a San Francisco model")
 
@@ -73,6 +92,8 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
     report["current_house_records"] = len(houses)
     report["price_source"] = SALES_SOURCE
     report["assessor_date_confirmed"] = len(sales)
+    if "prev_sale_adj_log" in sales.columns:
+        report["sales_with_a_previous_sale_clue"] = int(sales["prev_sale_adj_log"].notna().sum())
     report["sales_before_requiring_assessor_date"] = all_sales
     report["training_rule"] = "only sales whose date the Assessor roll confirms within 14 days"
 

@@ -157,6 +157,28 @@ uses the evaluated model with its test sales kept out of training.
 Training uses only sales whose date the Assessor's own roll confirms (within 14 days), because the
 sales file also holds non-market transfers and errors (for example a $62,000 "sale" of a 2,309 sq ft house).
 
+**Previous-sale clue from the tax roll.** Under Proposition 13 a house's assessed value is reset to its
+market value when it sells and then grows at most 2% a year. So the roll of the year before a sale says
+roughly what the house last sold for. `pipeline/san_francisco_values.py` downloads the assessed values for
+2007 to 2025 and gives the model that earlier value, moved forward by the Zillow ZIP index, with how long ago
+it was (only rolls from before the sale being priced are used):
+
+```bash
+python -m pipeline.san_francisco_values --download
+```
+
+```bash
+python -m pipeline.train_san_francisco
+```
+
+On the same 168 newest confirmed sales the typical miss went from 14.7% to 13.9% and the average error
+from $604,054 to $514,568. 5,203 of the 7,487 houses in the app have the clue.
+
+Tried and not used: the reset values themselves as extra sale prices. They match the real price within
+5% for 94.7% of the confirmed sales they could be compared with, but adding 4,876 of them to training made
+the typical miss on the confirmed test sales worse by 4.0 points (resampling range 0.3 to 7.6 points),
+probably because resets also cover family and other non-market transfers.
+
 The San Francisco model is used by default once `models/real/san_francisco.joblib` exists. To switch it
 off, set `HOMELENS_SAN_FRANCISCO_PREVIEW=0` for the backend process.
 An eligible confirmed address with a complete assessor record uses the house model. An
@@ -262,6 +284,18 @@ python -m pipeline.train_portland
 This writes `models/real/portland.joblib`. The standard backend command above loads it at start, if
 present. A Portland address that matches a county house gets its own price; any other Portland address
 keeps the area-level estimate. Details and results: [docs/portland.md](docs/portland.md).
+
+### Comparable sales (tried, not used)
+
+`pipeline/comps.py` adds what the 10 nearest houses sold for recently (price per square foot, moved to the
+month being priced, only earlier sales) as inputs. Measured on the same test sales:
+
+- Seattle: worse, typical miss 8.62% to 8.87% (and 9.14% with every sale since 2000 as comparables).
+- San Francisco: typical miss 13.91% to 12.35%, but resampling the 168 test sales gives a range from 0.76
+  points worse to 3.80 points better, so the gain could be chance.
+
+The price models already learn neighbourhood prices from location, which is the likely reason. The app
+does not use them.
 
 ### Map of the block
 
