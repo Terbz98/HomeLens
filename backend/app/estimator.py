@@ -266,6 +266,8 @@ class Estimator:
                        format(int(round(city["zillow_mae_usd"])), ",")))
             spec = (dict(self.king_county["interval"], measured_coverage_on_test=city["measured_coverage_on_test"])
                     if self.king_county.get("interval") and city.get("measured_coverage_on_test") is not None else None)
+            if spec and city.get("range_half_width"):
+                spec["relative_half_width"] = city["range_half_width"]   # sized on this city's own sales
             interval = self._interval(buy, spec) if buy and spec else None
             note = ("About %.0f%% of recent %s sales sold inside a range this wide (target 80%%)."
                     % (100 * city["measured_coverage_on_test"], city["name"]) if interval else NO_RANGE_FEW_ROWS)

@@ -332,7 +332,8 @@ def _zip_median_predict(fit: pd.DataFrame, target: pd.DataFrame) -> np.ndarray:
 
 
 def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
-                     feature_cols: Tuple[str, ...] = ()) -> Tuple[Optional[Dict], Dict]:
+                     feature_cols: Tuple[str, ...] = (),
+                     min_calibration_rows: int = MIN_CALIBRATION_ROWS) -> Tuple[Optional[Dict], Dict]:
     """Train a per-house sale model with a date-ordered split.
 
     With feature_cols empty the model sees location and month only. With the
@@ -406,7 +407,7 @@ def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
     # Step 3: prediction range from the calibration split, coverage measured on test.
     interval = None
     n_cal = int(masks["cal"].sum())
-    if n_cal >= MIN_CALIBRATION_ROWS:
+    if n_cal >= min_calibration_rows:
         cal_pred = model.predict(X[masks["cal"]])
         q = conformal_quantile(np.abs(y[masks["cal"]] - cal_pred) / cal_pred, INTERVAL_TARGET)
         covered = np.abs(y_test - test_pred) / test_pred <= q

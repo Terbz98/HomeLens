@@ -36,6 +36,8 @@ from pipeline import train
 from pipeline.king_county_serving import zip_cities
 
 ARTIFACT_FILE = "king_county_local.joblib"
+# Each city's price range is sized on that city's own calibration sales; a city with fewer uses the shared range.
+MIN_CITY_CALIBRATION = 50
 CITIES = ["Auburn", "Bellevue", "Kent", "Kirkland", "Redmond", "Renton", "Shoreline"]
 
 
@@ -77,12 +79,25 @@ def evaluate_and_train(sales, features, history, index):
     seattle_only = train.house_candidates()[report["chosen_on_validation"]]().fit(ev["X"][fit_seattle], ev["y"][fit_seattle])
     pred_seattle_only = seattle_only.predict(ev["X"][test])
     zillow = sh._index_value(index, rows["zip"], rows["record_date"])
-    half = report["interval"].get("relative_half_width")
+    shared = report["interval"].get("relative_half_width")
+    cal = masks["cal"]
+    pred_cal = ev["model"].predict(ev["X"][cal])
+    y_cal = ev["y"][cal]
+    city_cal = ev["df"]["city"].to_numpy()[cal]
     per_city = {}
     for city in ["Seattle"] + CITIES:
         m = (rows["city"] == city).to_numpy()
         z = m & np.isfinite(zillow)
+        c = city_cal == city
+        own = (train.conformal_quantile(np.abs(y_cal[c] - pred_cal[c]) / pred_cal[c], train.INTERVAL_TARGET)
+               if c.sum() >= MIN_CITY_CALIBRATION else None)
+        half = own if own is not None else shared
         per_city[city] = {
+            "calibration_sales": int(c.sum()),
+            "range_half_width": round(half, 4) if half else None,
+            "range_sized_on": "this city's calibration sales" if own is not None else "all calibration sales",
+            "range_coverage_with_shared_range": (round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= shared)), 4)
+                                                 if shared else None),
             "test_sales": int(m.sum()),
             "from": str(rows.loc[m, "record_date"].min())[:10], "to": str(rows.loc[m, "record_date"].max())[:10],
             "king_county_model": _metrics(pred[m], y[m]),
@@ -123,21 +138,26 @@ def render(report: Dict) -> str:
         "- Houses in both training and test: %d" % report["houses_in_both_training_and_test"],
         "",
         "Median % error is the typical miss: half the houses are closer than this.", "",
-        "| City | Test sales | King County model | Model trained on Seattle only | Zillow ZIP value | Range coverage (target 80%) |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| City | Test sales | King County model | Model trained on Seattle only | Zillow ZIP value | Range | Range coverage (target 80%) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for city, r in report["per_city"].items():
         k, o, z = r["king_county_model"], r["seattle_only_model"], r["zillow_zip_value_same_month"]
-        lines.append("| %s | %d | %.1f%% (%s) | %.1f%% (%s) | %.1f%% (%s) | %s |" % (
+        lines.append("| %s | %d | %.1f%% (%s) | %.1f%% (%s) | %.1f%% (%s) | %s | %s |" % (
             city, r["test_sales"], k["median_percent_error"], money(k["mae"]), o["median_percent_error"],
             money(o["mae"]), z["median_percent_error"], money(z["mae"]),
+            "plus or minus %.1f%%" % (100 * r["range_half_width"]) if r["range_half_width"] else "n/a",
             "%.1f%%" % (100 * r["range_coverage_on_test"]) if r["range_coverage_on_test"] is not None else "n/a"))
     interval = report["interval"]
     lines += ["", "Each cell is the median % error, with the average dollar error in brackets.", ""]
     if "relative_half_width" in interval:
-        lines += ["Price range: plus or minus %.1f%%, sized on the calibration sales; it held %.1f%% of all test "
-                  "sales (target 80%%)." % (100 * interval["relative_half_width"],
-                                           100 * interval["measured_coverage_on_test"]), ""]
+        lines += ["Price range: each city's range is sized on that city's own calibration sales (cities with fewer "
+                  "than %d use the shared range of plus or minus %.1f%%, which held %.1f%% of all test sales). With "
+                  "one shared range for every city, coverage per city was: %s." % (
+                      MIN_CITY_CALIBRATION, 100 * interval["relative_half_width"],
+                      100 * interval["measured_coverage_on_test"],
+                      ", ".join("%s %.1f%%" % (c, 100 * r["range_coverage_with_shared_range"])
+                                for c, r in report["per_city"].items())), ""]
     lines += ["The app serves this model in the seven cities. Seattle keeps its own model, which was slightly "
               "better there (see evaluation.md).", ""]
     return "\n".join(lines)
@@ -164,6 +184,7 @@ def main(processed: Path = PROCESSED_DIR, model_dir: Path = REAL_MODEL_DIR, repo
             "test_mae_usd": r["king_county_model"]["mae"], "zillow_mae_usd": r["zillow_zip_value_same_month"]["mae"],
             "test_median_percent_error": r["king_county_model"]["median_percent_error"],
             "measured_coverage_on_test": r["range_coverage_on_test"],
+            "range_half_width": r["range_half_width"],
         })
     keep = {c["id"] for c in cities}
     table = table[table["city_id"].isin(keep)]

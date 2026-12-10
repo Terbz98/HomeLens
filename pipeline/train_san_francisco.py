@@ -60,7 +60,9 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
             record_date=str(area_month(model_dir)) + "-01")
         clue = sfv.add_clue(now, values, index).set_index("property_id")[list(sh.PREV_COLUMNS)]
         houses = houses.join(clue)
-    candidate, report = train_sale_model(sales, history, columns)
+    # San Francisco has 84 calibration sales. Like each King County city (pipeline/train_king_county_local.py),
+    # a range is sized when at least 50 are available; its coverage is measured on the test sales.
+    candidate, report = train_sale_model(sales, history, columns, min_calibration_rows=50)
     if candidate is None:
         raise ValueError("Too few completed sales to train and test a San Francisco model")
 

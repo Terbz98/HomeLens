@@ -164,9 +164,16 @@ on houses. Much of a house's price comes from its interior, which no street phot
   width, and coverage is measured on the test split. Each Seattle model has its own range (house
   record: plus or minus 17.7%; with a photo: plus or minus 17.5%; location only: plus or minus
   38.0%). The details are in evaluation.md under "Prediction range".
-- **San Francisco and Portland buy price, and all rents:** no range. These are area-level figures
-  and there are no per-house labels to check a range against. The app says a reliable range is
-  unavailable.
+- **Other King County cities:** each city's range is sized on that city's own calibration sales (a
+  city with fewer than 50 uses the shared range). On each city's newest sales it held between 71.4%
+  (Shoreline) and 86.2% (Auburn), against 71.9% to 93.4% with one shared range; details in
+  king_county_local_evaluation.md.
+- **San Francisco buy price:** plus or minus 30.9%, sized on 84 calibration sales, held 84.5% of the
+  168 test sales (resampling range 78.6% to 89.9%).
+- **Portland buy price:** plus or minus 17.0%, held 74.7% of the test sales, short of the 80% target.
+  Ranges sized per price band and a drift correction estimated on earlier periods were tried; neither
+  brought it to 80% (75.5% each), so the measured figure is shown.
+- **Rents and area-level figures:** no range. There are no per-house rent labels to check one against.
 - **Furnished numbers:** no range. They add an assumption, not a prediction.
 
 No confidence percentages are invented. Every coverage number shown in the app was measured.

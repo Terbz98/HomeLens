@@ -285,6 +285,18 @@ This writes `models/real/portland.joblib`. The standard backend command above lo
 present. A Portland address that matches a county house gets its own price; any other Portland address
 keeps the area-level estimate. Details and results: [docs/portland.md](docs/portland.md).
 
+### Building permits (tried, not used)
+
+`pipeline/permits.py` downloads Seattle's and San Francisco's building permits (`--download`) and gives the
+model the total estimated cost and number of a house's permits in the 5 years before the date priced (only
+earlier permits). Measured on the same test sales:
+
+- Seattle: typical miss 8.62% to 8.66%; resampling range 0.30 points worse to 0.28 better. 945 of 9,475
+  sales had a permit in those 5 years.
+- San Francisco: typical miss 13.91% to 13.49%; resampling range 1.29 points worse to 2.22 better.
+
+Neither is a measurable gain, so the app does not use them.
+
 ### Comparable sales (tried, not used)
 
 `pipeline/comps.py` adds what the 10 nearest houses sold for recently (price per square foot, moved to the

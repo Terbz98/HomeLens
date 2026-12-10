@@ -279,4 +279,8 @@ def test_king_county_model_prices_a_house_from_its_own_row(package):
     assert "typical miss was 8.4%" in buy["explanation"]
     assert "previous sale, about 6 years earlier" in buy["explanation"]
     assert "76%" in buy["interval_note"]
+    assert buy["interval"]["low_usd"] == 450000          # the shared range, plus or minus 25%
+    city["range_half_width"] = 0.10                      # this city's own range
+    narrow = card(est.estimate(47.61, -122.2, city, "seattle", property_id="1111111111"), "buy_unfurnished")
+    assert (narrow["interval"]["low_usd"], narrow["interval"]["high_usd"]) == (540000, 660000)
     assert previous_sale_text({"prev_sale_adj_log": float("nan"), "years_since_prev_sale": float("nan")}) == ""
