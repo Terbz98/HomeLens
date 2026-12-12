@@ -135,6 +135,12 @@ Once the model knows the living area, grade and age, the photo adds nothing meas
 reading (the author's, not tested): what the photo can show, such as size and how new and well kept
 a house looks, is already in the record.
 
+**Two tries to make the photo help more (not used by the app).** (1) Averaging up to 5 photos per
+house instead of one, and (2) retraining ResNet18's last block on the house photos. On top of the
+house record neither gave a measurable gain. Averaging did better than one photo, and on top of
+location only it was the one version that beat chance. Details in
+[photo_experiments.md](photo_experiments.md).
+
 **How the app uses it.** The photo model is used whenever a photo is found (setting
 `HOMELENS_PHOTO_MODEL=on`, the default), and the panel shows the photo and this test result next to
 the estimate. With `HOMELENS_PHOTO_MODEL=auto` it is used only if it lowered the calibration error by

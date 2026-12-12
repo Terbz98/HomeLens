@@ -129,6 +129,17 @@ at least 2% in training, or `off` to never use it. The full result is in
 
 See [docs/task5.md](docs/task5.md) for the paired raw/cropped evaluation and Harris figure.
 
+## Photo experiments: several photos per house, retrained image network
+
+Two tries at making the Seattle photo help more; neither is used by the app.
+
+```bash
+python -m pipeline.photo_experiments fetch   # up to 5 Mapillary photos per house (about 2 hours)
+python -m pipeline.photo_experiments run     # scores both ideas on the same test sales
+```
+
+The results are in [docs/photo_experiments.md](docs/photo_experiments.md).
+
 ## 3. Start the backend
 
 ```bash

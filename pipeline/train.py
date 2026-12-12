@@ -873,6 +873,28 @@ def load_inputs(fixtures: bool) -> Dict:
     return out
 
 
+def house_training_inputs(inputs: Dict, fixtures: bool):
+    """Sales, input columns, older sales and row counts for the Seattle house-record model."""
+    house_sales, counts = with_house_features(inputs["sales"], inputs["house"])
+    columns = tuple(house_features.FEATURE_COLUMNS)
+    older = None
+    if not fixtures and "prev_sale_adj_log" in inputs["house"].columns:
+        # The house's previous sale before each training sale (pipeline/sale_history.py).
+        from pipeline import sale_history
+        history = sale_history.market_history(RAW_DIR)
+        index = sale_history.zip_index(RAW_DIR, house_sales["zip"].unique())
+        house_sales = sale_history.add_previous_sale(house_sales, history, index, inputs["house"])
+        columns = columns + tuple(sale_history.PREV_COLUMNS)
+        counts["with_a_usable_previous_sale"] = int(house_sales["prev_sale_adj_log"].notna().sum())
+        # Older Seattle sales (since 2015), learned from only; the test sales stay the same.
+        parcels = pd.read_csv(PROCESSED_DIR / "seattle_parcels.csv", dtype={"zip": str, "property_id": str})
+        older = sale_history.older_sales(history, parcels, pd.to_datetime(inputs["sales"]["record_date"]).min())
+        older["record_date"] = older["record_date"].dt.strftime("%Y-%m-%d")
+        older, _ = with_house_features(older, inputs["house"])
+        older = sale_history.add_previous_sale(older, history, index, inputs["house"])
+    return house_sales, columns, older, counts
+
+
 def train_all(fixtures: bool, out_dir: Optional[Path] = None) -> Dict:
     """Train everything and write bundle.joblib and manifest.json to out_dir."""
     inputs = load_inputs(fixtures)
@@ -896,24 +918,7 @@ def train_all(fixtures: bool, out_dir: Optional[Path] = None) -> Dict:
     metrics["seattle_house"] = {"status": "no_data", "reason": "no house record table"}
     if inputs["sales"] is not None and inputs["house"] is not None:
         print("Training Seattle model with the house record")
-        house_sales, counts = with_house_features(inputs["sales"], inputs["house"])
-        columns = tuple(house_features.FEATURE_COLUMNS)
-        if not fixtures and "prev_sale_adj_log" in inputs["house"].columns:
-            # The house's previous sale before each training sale (pipeline/sale_history.py).
-            from pipeline import sale_history
-            history = sale_history.market_history(RAW_DIR)
-            index = sale_history.zip_index(RAW_DIR, house_sales["zip"].unique())
-            house_sales = sale_history.add_previous_sale(house_sales, history, index, inputs["house"])
-            columns = columns + tuple(sale_history.PREV_COLUMNS)
-            counts["with_a_usable_previous_sale"] = int(house_sales["prev_sale_adj_log"].notna().sum())
-            # Older Seattle sales (since 2015), learned from only; the test sales stay the same.
-            parcels = pd.read_csv(PROCESSED_DIR / "seattle_parcels.csv", dtype={"zip": str, "property_id": str})
-            older = sale_history.older_sales(history, parcels, pd.to_datetime(inputs["sales"]["record_date"]).min())
-            older["record_date"] = older["record_date"].dt.strftime("%Y-%m-%d")
-            older, _ = with_house_features(older, inputs["house"])
-            older = sale_history.add_previous_sale(older, history, index, inputs["house"])
-        else:
-            older = None
+        house_sales, columns, older, counts = house_training_inputs(inputs, fixtures)
         house_bundle, metrics["seattle_house"] = train_sale_model(house_sales, inputs["history"], columns,
                                                                  extra_train=older)
         metrics["seattle_house"]["row_counts"] = counts
