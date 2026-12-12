@@ -141,6 +141,11 @@ house record neither gave a measurable gain. Averaging did better than one photo
 location only it was the one version that beat chance. Details in
 [photo_experiments.md](photo_experiments.md).
 
+**Aerial photos (not used by the app).** One public-domain NAIP aerial tile per Seattle house (60 m
+square, roof, yard and trees seen from above), with the same encoder and model as the street photo.
+Every house has one, unlike street photos. It made no measurable difference on top of the house
+record or on top of location only. Details in [aerial_experiment.md](aerial_experiment.md).
+
 **How the app uses it.** The photo model is used whenever a photo is found (setting
 `HOMELENS_PHOTO_MODEL=on`, the default), and the panel shows the photo and this test result next to
 the estimate. With `HOMELENS_PHOTO_MODEL=auto` it is used only if it lowered the calibration error by

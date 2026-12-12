@@ -140,6 +140,15 @@ python -m pipeline.photo_experiments run     # scores both ideas on the same tes
 
 The results are in [docs/photo_experiments.md](docs/photo_experiments.md).
 
+The same test with public-domain aerial photos (USDA NAIP, one tile per Seattle house):
+
+```bash
+python -m pipeline.aerial_experiment fetch   # about 2 hours, 154 MB
+python -m pipeline.aerial_experiment run
+```
+
+The results are in [docs/aerial_experiment.md](docs/aerial_experiment.md).
+
 ## 3. Start the backend
 
 ```bash
