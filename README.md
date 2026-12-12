@@ -149,6 +149,18 @@ python -m pipeline.aerial_experiment run
 
 The results are in [docs/aerial_experiment.md](docs/aerial_experiment.md).
 
+## Neighbourhood facts experiment: amenities and school quality
+
+Download the OpenStreetMap extract for Washington once by hand
+(`washington-latest-free.gpkg.zip` from download.geofabrik.de, 747 MB) into `data/raw/osm/`, then:
+
+```bash
+python -m pipeline.neighbourhood_experiment download   # school zones and test results
+python -m pipeline.neighbourhood_experiment run
+```
+
+The results are in [docs/neighbourhood_experiment.md](docs/neighbourhood_experiment.md). Not used by the app.
+
 ## 3. Start the backend
 
 ```bash

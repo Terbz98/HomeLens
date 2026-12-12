@@ -17,6 +17,8 @@ Terms were read on 2026-11-11. This is a student's reading of the terms, not leg
 | OpenStreetMap Nominatim | Address lookup at run time | No | Allowed with attribution, light use |
 | US Census geocoder | Address lookup at run time | No | Public service |
 | Mapillary | Exterior photos for training and prediction | No | CC BY-SA 4.0, attribution shown |
+| OpenStreetMap extract for Washington (Geofabrik) | Neighbourhood facts experiment only (docs/neighbourhood_experiment.md), not used by the app | No | ODbL, attribution: OpenStreetMap contributors |
+| Seattle Public Schools attendance areas 2025-26 (City of Seattle open data) and OSPI Report Card assessment results 2024-25 (data.wa.gov) | Neighbourhood facts experiment only, not used by the app | No | Public open data |
 | USDA NAIP aerial imagery via the USGS National Map | Aerial photo experiment only (docs/aerial_experiment.md), not used by the app | No | US government work, public domain |
 | City of Seattle Building Outlines 2023, DataSF building footprints, Metro RLIS building footprints | Outlines drawn in the side panel's small map, fetched live, not stored | No | Public city and regional open data; source credited in the panel |
 | Google Maps and Street View imagery | **Not used** | No | **Blocked by Google's terms** |

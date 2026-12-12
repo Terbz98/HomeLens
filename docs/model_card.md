@@ -146,6 +146,12 @@ square, roof, yard and trees seen from above), with the same encoder and model a
 Every house has one, unlike street photos. It made no measurable difference on top of the house
 record or on top of location only. Details in [aerial_experiment.md](aerial_experiment.md).
 
+**Neighbourhood facts (not used by the app).** OpenStreetMap amenities near each house (places to eat,
+grocery stores, parks, transit, schools, distance to downtown) and the test results of the house's
+assigned schools. Neither made a measurable difference on top of the house-record model. A plausible
+reading (not tested): with tens of thousands of sales, latitude and longitude already let the model
+learn what each neighbourhood is worth. Details in [neighbourhood_experiment.md](neighbourhood_experiment.md).
+
 **How the app uses it.** The photo model is used whenever a photo is found (setting
 `HOMELENS_PHOTO_MODEL=on`, the default), and the panel shows the photo and this test result next to
 the estimate. With `HOMELENS_PHOTO_MODEL=auto` it is used only if it lowered the calibration error by
