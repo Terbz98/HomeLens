@@ -420,7 +420,8 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
   .tiles { grid-template-columns: 1fr; }
 }
 
-#details > h3 { font-size: 13px; font-weight: 700; margin-top: 12px; }
+#details .notes summary { font-size: 12.5px; color: var(--muted); }
+#details .notes > * + * { margin-top: 6px; }
 #details dl { gap: 0; }
 #details dd p + p { margin-top: 2px; }
 #details .photo { margin-top: 4px; }

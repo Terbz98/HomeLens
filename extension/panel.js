@@ -210,35 +210,37 @@ export function startPanel({ root, api, maps }) {
     );
   }
 
+  // Short plain lines; the full notes and sources sit in a second, closed section.
   function detailsPart(result, cards, mapCredit) {
     const pack = result.furniture;
+    const byKey = Object.fromEntries(cards.map((card) => [card.key, card]));
+    const buy = byKey.buy_unfurnished;
+    const rent = byKey.rent_unfurnished;
+    const rentText = rent && rent.status === "ok" && rent.basis === "derived_house_estimate"
+      ? "This house's price times the area's usual rent-to-price ratio (Zillow). Not checked against real rents."
+      : rent && rent.status === "ok" && rent.basis === "area_level_model"
+        ? "Typical rent for this area (Zillow), not for this house."
+        : rent ? rent.explanation : "";
+    const line = (label, ...text) => [el("dt", { text: label }), el("dd", {}, ...text)];
     return el("details", { class: "more", id: "details" },
       el("summary", {}, el("span", { text: "Details" }), el("span", { class: "chev", "aria-hidden": "true", text: "\u203a" })),
-      el("h3", { text: "How each number was made" }),
-      el("dl", {}, cards.flatMap((card) => [
-        el("dt", { text: TILE_LABEL[card.key] }),
-        el("dd", {}, el("p", { text: card.explanation }),
-          el("p", { class: "hint", text: card.interval
-            ? "Range " + formatRange(card.interval, card.unit) + ": " + formatPercent(card.interval.measured_coverage)
-              + " of test houses sold inside a range this wide (target " + formatPercent(card.interval.target_coverage) + ")."
-            : card.interval_note })),
-      ])),
-      el("h3", { text: "Street photo" }),
-      photoPart(result),
-      pack ? el("h3", { text: "Furniture assumption" }) : null,
-      pack ? el("p", { class: "hint", text: "One fixed package (" + pack.package_name + "): " + formatUsd(pack.new_cost_usd)
-        + " when new. Buy adds its resale value, " + formatUsd(pack.resale_value_usd) + ". Rent adds "
-        + formatUsd(pack.monthly_amount_usd) + "/month, the cost spread over " + pack.rent_spread_months
-        + " months. An assumption, not measured for this house." }) : null,
-      el("h3", { text: "Limitations" }),
-      el("ul", { class: "limits" }, result.limitations.map((line) => el("li", { text: line }))),
-      el("h3", { text: "Data and model" }),
-      el("ul", { class: "sources" },
-        el("li", { text: "Buy price data: " + (result.data_period.sale || "none") }),
-        el("li", { text: "Rent data: " + (result.data_period.rent || "none") }),
-        el("li", { text: "Estimated " + formatDate(result.estimate_date) + ", model " + (result.model_version || "none") }),
-        result.attributions.map((line) => el("li", { text: line })),
-        mapCredit ? el("li", { text: mapCredit }) : null),
+      el("dl", {},
+        buy ? line("Buy", el("p", { text: buy.explanation }),
+          el("p", { class: "hint", text: buy.interval
+            ? formatPercent(buy.interval.measured_coverage) + " of test sales fell inside a range this wide."
+            : buy.interval_note })) : [],
+        rent ? line("Rent", el("p", { text: rentText })) : [],
+        pack ? line("Furnished", el("p", { text: "Adds one fixed furniture package: +" + formatUsd(pack.resale_value_usd)
+          + " to buy, +" + formatUsd(pack.monthly_amount_usd) + "/mo to rent. An assumption." })) : [],
+        line("Street photo", photoPart(result))),
+      el("details", { class: "notes" },
+        el("summary", { text: "Notes and sources" }),
+        el("ul", { class: "limits" }, result.limitations.map((text) => el("li", { text }))),
+        el("ul", { class: "sources" },
+          el("li", { text: (result.data_period.sale || "No sale data") + "; " + (result.data_period.rent || "no rent data") }),
+          el("li", { text: "Estimated " + formatDate(result.estimate_date) + ", model " + (result.model_version || "none") }),
+          result.attributions.map((text) => el("li", { text })),
+          mapCredit ? el("li", { text: mapCredit }) : null)),
     );
   }
 
