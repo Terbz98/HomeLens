@@ -112,6 +112,11 @@ class PortlandEstimator(Estimator):
             return result
         return self._per_house(result, _round_to(price, 1000), record, lat, lon, metro_id)
 
+    @staticmethod
+    def _typical_miss(sale: Dict) -> Optional[float]:
+        miss = sale.get("test_median_percent_error")
+        return round(100 * miss, 2) if miss is not None else None
+
     def _per_house(self, result: Dict, buy: int, record: Dict, lat: float, lon: float, metro_id: Optional[str]) -> Dict:
         """Replace the four area-level cards with this house's own numbers."""
         sale = self.portland["house"]
@@ -123,7 +128,8 @@ class PortlandEstimator(Estimator):
         standard = {card["key"]: card for card in result["estimates"]}
         cards = dict(standard)
         cards["buy_unfurnished"] = self._card("buy_unfurnished", buy, "USD", "trained", "per_house_model",
-                                              facts % pdx.describe(record), interval, note)
+                                              facts % pdx.describe(record), interval, note,
+                                              self._typical_miss(sale))
         cards["buy_furnished"] = self._card(
             "buy_furnished", int(round(furniture.furnished_purchase(buy, self.package))), "USD", "scenario",
             "assumption_added", standard["buy_furnished"]["explanation"], None, NO_RANGE_SCENARIO)

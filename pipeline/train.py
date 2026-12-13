@@ -446,6 +446,7 @@ def train_sale_model(sales: pd.DataFrame, zhvi_history: Optional[pd.DataFrame],
         "time_index": float(X[:, 2].max()),
         "interval": interval,
         "feature_cols": list(feature_cols),
+        "test_median_percent_error": report["test_median_percent_error"],
         "_eval": {"df": df, "X": X, "y": y, "masks": masks, "chosen": chosen, "make": candidates[chosen],
                   "model": model, "test_predictions": test_predictions},
     }

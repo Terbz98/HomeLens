@@ -161,6 +161,7 @@ class Estimate(BaseModel):
     interval: Optional[Interval] = None
     interval_note: str
     explanation: str
+    typical_miss_percent: Optional[float] = None
 
 
 class ImageInfo(BaseModel):

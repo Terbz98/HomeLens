@@ -235,7 +235,8 @@ class Estimator:
         }
 
     def _card(self, key: str, amount: Optional[float], unit: str, kind: str, basis: str,
-              explanation: str, interval: Optional[Dict] = None, interval_note: str = "") -> Dict:
+              explanation: str, interval: Optional[Dict] = None, interval_note: str = "",
+              typical_miss: Optional[float] = None) -> Dict:
         limits = SALE_PRICE_LIMITS if unit == "USD" else RENT_PRICE_LIMITS
         ok = amount is not None and is_valid_price(amount, *limits)
         return {
@@ -249,6 +250,7 @@ class Estimator:
             "interval": interval if ok else None,
             "interval_note": interval_note if ok else "No estimate could be made.",
             "explanation": explanation if ok else "The model did not produce a usable number for this location.",
+            "typical_miss_percent": typical_miss if ok else None,
         }
 
     def _zip_relative_buy(self, city: Dict, found: Dict) -> Tuple[Optional[int], str, Optional[Dict], str]:
@@ -317,6 +319,7 @@ class Estimator:
                         if zrel.is_zip_relative_city(city) and record is not None else None)
         if zip_relative is not None:
             buy, buy_text, buy_interval, buy_note = self._zip_relative_buy(city, zip_relative)
+            buy_miss = city.get("test_median_percent_error") if zip_relative.get("kind") == "local" else None
             buy_basis = "per_house_model"
             mode = "location_plus_house_record"
             image_info = ({"status": "no_photo_model", "message": "Photos are not used by the model for this city, "
@@ -362,6 +365,11 @@ class Estimator:
                 spec = self._photo_model(city)["interval"]
             buy = _round_to(base, 1000) if is_valid_price(base, *SALE_PRICE_LIMITS) else None
             buy_basis = "per_house_model"
+            # Half of the test sales were within this share of the model's price (measured without a photo).
+            miss = sale.get("test_median_percent_error")
+            if miss is None and not is_sf:
+                miss = (manifest.get("metrics", {}).get("seattle_house" if record is not None else "seattle_sale") or {}).get("test_median_percent_error")
+            buy_miss = round(100 * miss, 2) if miss is not None else None
             inputs = ["its location"]
             if record is not None:
                 facts = house_features.describe_san_francisco(record) if is_sf else house_features.describe(record)
@@ -390,6 +398,7 @@ class Estimator:
             base = float(area_sale.predict(np.array([[lat, lon]]))[0]) if area_sale is not None else float("nan")
             buy = _round_to(base, 1000) if is_valid_price(base, *SALE_PRICE_LIMITS) else None
             buy_basis = "area_level_model"
+            buy_miss = None
             buy_text = ("Typical single-family home value near this spot, from Zillow ZIP level values. "
                         "It is not specific to this house.")
             buy_interval = None
@@ -452,7 +461,8 @@ class Estimator:
         rent_f = int(round(furniture.furnished_rent(rent, self.package))) if rent else None
 
         cards = [
-            self._card("buy_unfurnished", buy, "USD", "trained", buy_basis, buy_text, buy_interval, buy_note),
+            self._card("buy_unfurnished", buy, "USD", "trained", buy_basis, buy_text, buy_interval, buy_note,
+                       buy_miss),
             self._card("buy_furnished", buy_f, "USD", "scenario", "assumption_added",
                        "The price without furniture plus $%s, the assumed resale value of the standard furniture package."
                        % format(int(round(pack["resale_value_usd"])), ","), None, NO_RANGE_SCENARIO),

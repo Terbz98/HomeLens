@@ -203,39 +203,58 @@ export function startPanel({ root, api, maps }) {
       el("figcaption", {},
         el("span", { text: credit + " " }),
         image.page_url ? el("a", { href: image.page_url, target: "_blank", rel: "noopener noreferrer", text: "Open on Mapillary" }) : null),
-      image.message ? el("p", { class: "hint", text: image.message }) : null,
       el("button", { type: "button", id: "not-my-house", class: "button small",
                      onclick: () => dispatch({ type: "estimate", useImage: false }) },
         "This photo is not my house"),
     );
   }
 
-  // Short plain lines; the full notes and sources sit in a second, closed section.
+  // What a buyer or renter should know before trusting the numbers; the full notes stay in a closed part.
   function detailsPart(result, cards, mapCredit) {
     const pack = result.furniture;
     const byKey = Object.fromEntries(cards.map((card) => [card.key, card]));
     const buy = byKey.buy_unfurnished;
     const rent = byKey.rent_unfurnished;
-    const rentText = rent && rent.status === "ok" && rent.basis === "derived_house_estimate"
-      ? "This house's price times the area's usual rent-to-price ratio (Zillow). Not checked against real rents."
-      : rent && rent.status === "ok" && rent.basis === "area_level_model"
-        ? "Typical rent for this area (Zillow), not for this house."
-        : rent ? rent.explanation : "";
-    const line = (label, ...text) => [el("dt", { text: label }), el("dd", {}, ...text)];
+    const ok = (card) => card && card.status === "ok";
+    // The county grade and condition codes mean little to a shopper, so they are left out here.
+    const record = ok(buy) ? (buy.explanation.match(/(?:county|house) record \(([^)]*)\)/) || [])[1] : null;
+    const facts = record ? record.split(", ").filter((part) => !/grade|condition/.test(part)).join(", ") : null;
+    const city = result.property.city_name || "this city";
+    const range = ok(buy) && buy.interval
+      ? "about " + Math.round(buy.interval.measured_coverage * 10) + " in 10 sold inside the range shown" : "";
+    const points = [];
+    if (ok(buy) && buy.basis === "per_house_model") {
+      const tested = typeof buy.typical_miss_percent === "number"
+        ? "In testing on " + city + " sales, half of homes sold within " + buy.typical_miss_percent + "% of our price"
+          + (result.image.status === "used" ? " (measured without the street photo)" : "")
+          + (range ? ", and " + range + "." : ".")
+        : range ? "In testing, " + range + "." : buy.interval_note;
+      points.push("The price comes from recent sales nearby and this home's public record. " + tested);
+    } else if (ok(buy)) {
+      points.push("This is a typical price for the area, not for this exact home.");
+    }
+    if (facts) points.push("Check the facts we used: " + facts + ". Public records can be out of date. If these are wrong, the price will be off too.");
+    if (ok(rent)) {
+      points.push(rent.basis === "derived_house_estimate"
+        ? "Rent is a rough guess from the price and local rents, not from real rent listings."
+        : "Rent is a typical figure for the area, not for this exact home.");
+    }
+    if (pack) {
+      points.push("Furnished prices add the same furniture set to every home: +" + formatUsd(pack.resale_value_usd)
+        + " to buy, +" + formatUsd(pack.monthly_amount_usd) + "/mo to rent.");
+    }
+    points.push("These are estimates, not an appraisal.");
+    const image = result.image;
     return el("details", { class: "more", id: "details" },
       el("summary", {}, el("span", { text: "Details" }), el("span", { class: "chev", "aria-hidden": "true", text: "\u203a" })),
-      el("dl", {},
-        buy ? line("Buy", el("p", { text: buy.explanation }),
-          el("p", { class: "hint", text: buy.interval
-            ? formatPercent(buy.interval.measured_coverage) + " of test sales fell inside a range this wide."
-            : buy.interval_note })) : [],
-        rent ? line("Rent", el("p", { text: rentText })) : [],
-        pack ? line("Furnished", el("p", { text: "Adds one fixed furniture package: +" + formatUsd(pack.resale_value_usd)
-          + " to buy, +" + formatUsd(pack.monthly_amount_usd) + "/mo to rent. An assumption." })) : [],
-        line("Street photo", photoPart(result))),
+      el("p", { class: "trust-title", text: "About this estimate" }),
+      el("ul", { class: "trust" }, points.map((text) => el("li", { text }))),
+      photoPart(result),
       el("details", { class: "notes" },
         el("summary", { text: "Notes and sources" }),
-        el("ul", { class: "limits" }, result.limitations.map((text) => el("li", { text }))),
+        el("ul", { class: "limits" },
+          result.limitations.map((text) => el("li", { text })),
+          image.status === "used" && image.message ? el("li", { text: image.message }) : null),
         el("ul", { class: "sources" },
           el("li", { text: (result.data_period.sale || "No sale data") + "; " + (result.data_period.rent || "no rent data") }),
           el("li", { text: "Estimated " + formatDate(result.estimate_date) + ", model " + (result.model_version || "none") }),

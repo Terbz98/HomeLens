@@ -277,6 +277,7 @@ def test_king_county_model_prices_a_house_from_its_own_row(package):
     buy = card(result, "buy_unfurnished")
     assert buy["amount_usd"] == 600000                         # latitude 60 from the house's own row, times 10,000
     assert "typical miss was 8.4%" in buy["explanation"]
+    assert buy["typical_miss_percent"] == 8.4               # sent on its own for the panel
     assert "previous sale, about 6 years earlier" in buy["explanation"]
     assert "76%" in buy["interval_note"]
     assert buy["interval"]["low_usd"] == 450000          # the shared range, plus or minus 25%

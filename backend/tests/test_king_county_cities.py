@@ -93,6 +93,7 @@ def test_matched_house_gets_the_zip_relative_price(model_dir, geocoder):
         assert "Bellevue, Kent and Renton" in buy["interval_note"] and "not a fully independent" in buy["interval_note"]
         assert result["estimates"][2]["basis"] == "derived_house_estimate"
         assert result["image"]["status"] == "no_photo_model"
+        assert buy["typical_miss_percent"] is None    # no figure was measured for a borrowed Seattle model
 
 
 def test_unmatched_or_incomplete_house_falls_back_to_the_area_figure(model_dir, geocoder):
