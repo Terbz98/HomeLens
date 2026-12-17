@@ -191,8 +191,10 @@ on houses. Much of a house's price comes from its interior, which no street phot
   uses the shared range). In a month-by-month replay of each city's newest sales it held between
   75.2% (Kent) and 82.1% (Auburn), against 73.0% to 89.8% for a range sized once on each city's
   calibration sales; details in king_county_local_evaluation.md.
-- **San Francisco buy price:** plus or minus 30.9%, sized on 84 calibration sales, held 84.5% of the
-  168 test sales (resampling range 78.6% to 89.9%).
+- **San Francisco buy price:** the same self-correcting range, sized on the served model's misses on
+  the latest 84 sales (now plus or minus 24.1%). In the month-by-month replay it held 79.8% of the 168
+  test sales, against 84.5% for plus or minus 30.9% sized once. With 168 test sales this figure moves
+  by about 3 points by chance, so the gain is likely but not proven.
 - **Portland buy price:** one width per predicted-price group, re-sized each month on the latest 3,370
   misses, with a self-correcting level that widens the range after a month with too many sales outside
   it and narrows it after a month with too few (now plus or minus 21.7% to 25.4%). In a month-by-month

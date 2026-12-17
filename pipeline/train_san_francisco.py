@@ -12,7 +12,8 @@ from pipeline.embed_images import embeddings_path
 from pipeline.san_francisco import FEATURE_COLUMNS, SALES_SOURCE
 from pipeline import sale_history as sh
 from pipeline import san_francisco_values as sfv
-from pipeline.train import error_metrics, sale_candidates, train_photo_models, train_sale_model
+from pipeline.train import conformal_quantile, error_metrics, sale_candidates, train_photo_models, train_sale_model
+from pipeline.train_king_county_local import self_correcting_ranges
 
 
 def area_month(model_dir: Path) -> str:
@@ -32,6 +33,29 @@ def _zillow_history(zips: pd.Series, raw: Path = RAW_DIR) -> pd.DataFrame:
 def _comparison(actual, prediction) -> dict:
     return {**error_metrics(actual, prediction),
             "median_percent_error": round(100 * float(np.median(np.abs(prediction - actual) / actual)), 2)}
+
+
+def self_correcting_interval(evaluation: dict, interval: dict) -> dict:
+    """The self-correcting range of Portland and King County, for the served San Francisco model.
+
+    Coverage comes from the month-by-month replay (pipeline/train_king_county_local.py). The served model is the
+    one fitted on the training and validation sales, so the served width is sized on its own misses on the latest
+    sales (as many as the calibration set), at the level the replay ended on. With 168 test sales the coverage
+    figure moves by about 3 points by chance.
+    """
+    ev = {**evaluation, "df": evaluation["df"].assign(city="San Francisco")}
+    replay = self_correcting_ranges(ev).get("San Francisco")
+    if replay is None:
+        return interval
+    masks, X, y = evaluation["masks"], evaluation["X"], evaluation["y"]
+    n = int(masks["cal"].sum())
+    latest = np.argsort(pd.to_datetime(evaluation["df"]["record_date"]).to_numpy(), kind="stable")[-n:]
+    served = evaluation["model"].predict(X[latest])
+    width = conformal_quantile(np.abs(y[latest] - served) / served, replay["level_now"])
+    return dict(interval, method="split conformal on relative error, re-sized monthly, self-correcting level",
+                relative_half_width=round(width, 4), measured_coverage_on_test=round(replay["coverage_on_test"], 4),
+                one_width_coverage_on_test=interval["measured_coverage_on_test"], level_now=replay["level_now"],
+                n_latest_misses=n)
 
 
 def train_candidate(processed: Path, model_dir: Path) -> dict:
@@ -69,6 +93,8 @@ def train_candidate(processed: Path, model_dir: Path) -> dict:
     evaluation = candidate.pop("_eval")
     # Keep the actual evaluated model for review, with test sales out of the fit.
     candidate["model"] = evaluation["model"]
+    if candidate["interval"]:
+        candidate["interval"] = report["interval"] = self_correcting_interval(evaluation, candidate["interval"])
     report["served_model_note"] = "The preview uses the model fitted on the training and validation sales."
     rows = evaluation["df"][evaluation["masks"]["test"]]
     y = evaluation["y"][evaluation["masks"]["test"]]

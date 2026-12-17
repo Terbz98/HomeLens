@@ -46,3 +46,12 @@ def test_a_city_with_too_few_calibration_sales_is_left_out():
     ev = {**ev, "masks": {k: v[keep] for k, v in ev["masks"].items()}, "X": ev["X"][keep], "y": ev["y"][keep],
           "df": rows[keep].reset_index(drop=True)}
     assert kc.self_correcting_ranges(ev) == {}
+
+
+def test_san_francisco_serves_its_own_models_latest_misses():
+    from pipeline.train_san_francisco import self_correcting_interval
+    ev, _ = _evaluation(["Anywhere"])
+    out = self_correcting_interval({**ev, "model": One()}, {"relative_half_width": 0.3, "target_coverage": 0.8,
+                                                             "measured_coverage_on_test": 0.85, "method": "x"})
+    assert out["one_width_coverage_on_test"] == 0.85 and "self-correcting" in out["method"]
+    assert out["relative_half_width"] == 0.5          # the latest sales missed by 50%, so the range caught up
