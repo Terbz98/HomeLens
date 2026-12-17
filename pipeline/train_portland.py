@@ -62,18 +62,23 @@ def group_widths(misses: np.ndarray, predicted: np.ndarray, target: float, group
     return edges, np.array([conformal_quantile(misses[group == i], target) for i in range(groups)])
 
 
-def recent_ranges(evaluation: Dict, interval: Dict, groups: int = 4) -> Dict:
-    """Range widths re-sized each month on the latest misses, one width per predicted-price group.
+ADAPTIVE_STEP = 0.002   # chosen on the calibration months only (see docs/portland_evaluation.md)
 
-    Replays the months from the first calibration month on: each month the model is retrained on every earlier
-    sale and predicts that month, so every miss is on sales the model had not seen. A test month's range uses
-    only the latest misses from before that month (as many as the calibration set). The served range uses the
-    latest misses of all. Groups use the predicted price because the real price is unknown when the app runs.
+
+def recent_ranges(evaluation: Dict, interval: Dict, groups: int = 4, step: float = ADAPTIVE_STEP) -> Dict:
+    """Self-correcting range: re-sized each month on the latest misses, one width per predicted-price group.
+
+    Replays the months from the first validation month on: each month the model is retrained on every earlier
+    sale and predicts that month, so every miss is on sales the model had not seen. A month's range uses only
+    the latest misses from before that month (as many as the calibration set). After each month the coverage
+    level moves by `step` per sale: up when that month's sales fell outside more than 20% of the time, down
+    when less (adaptive conformal inference, Gibbs and Candes 2021). The served range uses the latest misses
+    and the latest level. Groups use the predicted price because the real price is unknown when the app runs.
     """
     masks, X, y, make = evaluation["masks"], evaluation["X"], evaluation["y"], evaluation["make"]
     date = pd.to_datetime(evaluation["df"]["record_date"]).to_numpy()
     month = pd.PeriodIndex(date, freq="M")
-    replayed = month >= month[masks["cal"]].min()
+    replayed = month >= month[masks["val"]].min()
     predicted = np.full(len(y), np.nan)
     for mon in sorted(set(month[replayed])):
         now, before = month == mon, date < np.datetime64(mon.start_time)
@@ -82,19 +87,25 @@ def recent_ranges(evaluation: Dict, interval: Dict, groups: int = 4) -> Dict:
     n, target, test = int(masks["cal"].sum()), interval["target_coverage"], masks["test"]
     order = np.where(replayed)[0]
     order = order[np.argsort(date[order], kind="stable")]
+    level = target
     inside, group = np.zeros(len(y), dtype=bool), np.zeros(len(y), dtype=int)
-    for mon in sorted(set(month[test])):
-        now = test & (month == mon)
+    for mon in sorted(set(month[replayed])):
         recent = order[date[order] < np.datetime64(mon.start_time)][-n:]
-        edges, widths = group_widths(misses[recent], predicted[recent], target, groups)
+        if len(recent) < n:
+            continue
+        now = month == mon
+        edges, widths = group_widths(misses[recent], predicted[recent], min(max(level, 0.5), 0.999), groups)
         group[now] = np.searchsorted(edges, predicted[now])
         inside[now] = misses[now] <= widths[group[now]]
+        level += step * float(np.sum(target - inside[now]))
     latest = order[-n:]
-    edges, widths = group_widths(misses[latest], predicted[latest], target, groups)
-    return dict(interval, method="split conformal on relative error, re-sized monthly on the latest misses",
-                relative_half_width=round(conformal_quantile(misses[latest], target), 4),
+    level_now = min(max(level, 0.5), 0.999)
+    edges, widths = group_widths(misses[latest], predicted[latest], level_now, groups)
+    return dict(interval, method="split conformal on relative error, re-sized monthly, self-correcting level",
+                relative_half_width=round(conformal_quantile(misses[latest], level_now), 4),
                 measured_coverage_on_test=round(float(inside[test].mean()), 4),
                 one_width_coverage_on_test=interval["measured_coverage_on_test"], n_latest_misses=n,
+                adaptive_step=step, level_now=round(level_now, 4),
                 price_groups=[{"up_to_usd": round(float(edges[i])) if i < groups - 1 else None,
                                "relative_half_width": round(float(widths[i]), 4),
                                "measured_coverage_on_test": round(float(inside[test & (group == i)].mean()), 4)}
@@ -209,11 +220,14 @@ def write_markdown(report: Dict, counts: Dict, path: Path = DOC_PATH) -> None:
         lines.append("")
     if "price_groups" in interval:
         lines += ["Prediction range: one width per predicted-price group, re-sized each month on the latest %s "
-                  "misses. In a replay of the test months the model was retrained each month on every earlier sale, "
-                  "and each month's range used only misses from before that month. Target coverage %.0f%%, measured "
-                  "on test %.1f%%. One width sized once on the calibration sales held %.1f%%." % (
-                      format(interval["n_latest_misses"], ","), 100 * interval["target_coverage"],
-                      100 * interval["measured_coverage_on_test"], 100 * interval["one_width_coverage_on_test"]), "",
+                  "misses, with a self-correcting level: after each month the level rises if more than 20%% of that "
+                  "month's sales fell outside, and falls if fewer (step %g per sale, chosen on the calibration months "
+                  "only; level now %.1f%%). In a replay the model was retrained each month on every earlier sale, and "
+                  "each month's range used only earlier sales. Target coverage %.0f%%, measured on test %.1f%%. One "
+                  "width sized once on the calibration sales held %.1f%%." % (
+                      format(interval["n_latest_misses"], ","), interval["adaptive_step"], 100 * interval["level_now"],
+                      100 * interval["target_coverage"], 100 * interval["measured_coverage_on_test"],
+                      100 * interval["one_width_coverage_on_test"]), "",
                   "Served range, from the latest misses:", "",
                   "| Predicted price | Range | Test sales inside (replay) |", "|---|---:|---:|"]
         low = 0

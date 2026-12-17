@@ -153,11 +153,18 @@ def test_a_months_range_uses_only_earlier_misses():
         def predict(self, X):
             return np.full(len(X), 100.0)
 
-    masks = {"cal": (date >= "2024-07-01") & (date < "2024-10-01"), "test": date >= "2024-10-01"}
+    masks = {"val": date < "2024-07-01", "cal": (date >= "2024-07-01") & (date < "2024-10-01"),
+             "test": date >= "2024-10-01"}
     evaluation = {"masks": masks, "X": X, "y": 100.0 * (1 + noise), "make": One,
                   "df": pd.DataFrame({"record_date": date})}
     out = train_portland.recent_ranges(evaluation, {"target_coverage": 0.8, "measured_coverage_on_test": 0.0},
-                                       groups=1)
+                                       groups=1, step=0.0)
+    assert out["level_now"] == 0.8                               # no step: the level never moves
     january = (date[masks["test"]] >= "2025-01-01") & (date[masks["test"]] < "2025-02-01")
     assert out["measured_coverage_on_test"] == pytest.approx(1 - january.mean(), abs=0.01)   # February has caught up
     assert out["relative_half_width"] == pytest.approx(0.5)     # the served range has caught up
+
+    # With a step, months where every sale fell inside lower the level, and the bad January raises it again.
+    moved = train_portland.recent_ranges(evaluation, {"target_coverage": 0.8, "measured_coverage_on_test": 0.0},
+                                         groups=1, step=0.002)
+    assert moved["level_now"] != 0.8 and moved["adaptive_step"] == 0.002
