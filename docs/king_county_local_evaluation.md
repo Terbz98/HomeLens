@@ -14,17 +14,19 @@ Median % error is the typical miss: half the houses are closer than this.
 
 | City | Test sales | King County model | Model trained on Seattle only | Zillow ZIP value | Range | Range coverage (target 80%) |
 |---|---:|---:|---:|---:|---:|---:|
-| Seattle | 2027 | 8.7% ($156,087) | 8.6% ($152,131) | 24.8% ($493,774) | plus or minus 17.7% | 78.8% |
-| Auburn | 196 | 4.4% ($37,838) | 23.7% ($176,120) | 12.7% ($119,143) | plus or minus 10.9% | 89.8% |
-| Bellevue | 416 | 8.8% ($218,032) | 15.9% ($443,242) | 22.9% ($630,852) | plus or minus 13.8% | 75.5% |
-| Kent | 315 | 5.2% ($52,964) | 12.1% ($108,101) | 11.6% ($118,169) | plus or minus 8.7% | 73.0% |
-| Kirkland | 387 | 8.7% ($199,094) | 11.0% ($261,770) | 23.0% ($617,197) | plus or minus 17.0% | 81.7% |
-| Redmond | 132 | 6.2% ($110,786) | 13.7% ($287,075) | 18.6% ($374,271) | plus or minus 11.2% | 80.3% |
-| Renton | 246 | 5.2% ($61,693) | 8.9% ($103,121) | 16.1% ($183,458) | plus or minus 9.7% | 74.8% |
-| Shoreline | 171 | 7.6% ($116,905) | 7.4% ($113,286) | 17.1% ($278,850) | plus or minus 14.1% | 73.7% |
+| Seattle | 2027 | 8.7% ($156,087) | 8.6% ($152,131) | 24.8% ($493,774) | plus or minus 19.4% | 79.3% |
+| Auburn | 196 | 4.4% ($37,838) | 23.7% ($176,120) | 12.7% ($119,143) | plus or minus 8.5% | 82.1% |
+| Bellevue | 416 | 8.8% ($218,032) | 15.9% ($443,242) | 22.9% ($630,852) | plus or minus 16.6% | 76.7% |
+| Kent | 315 | 5.2% ($52,964) | 12.1% ($108,101) | 11.6% ($118,169) | plus or minus 13.9% | 75.2% |
+| Kirkland | 387 | 8.7% ($199,094) | 11.0% ($261,770) | 23.0% ($617,197) | plus or minus 15.1% | 81.4% |
+| Redmond | 132 | 6.2% ($110,786) | 13.7% ($287,075) | 18.6% ($374,271) | plus or minus 12.6% | 81.1% |
+| Renton | 246 | 5.2% ($61,693) | 8.9% ($103,121) | 16.1% ($183,458) | plus or minus 10.5% | 78.0% |
+| Shoreline | 171 | 7.6% ($116,905) | 7.4% ($113,286) | 17.1% ($278,850) | plus or minus 18.9% | 78.4% |
 
 Each cell is the median % error, with the average dollar error in brackets.
 
-Price range: each city's range is sized on that city's own calibration sales (cities with fewer than 50 use the shared range of plus or minus 15.1%, which held 78.3% of all test sales). With one shared range for every city, coverage per city was: Seattle 73.3%, Auburn 94.4%, Bellevue 78.1%, Kent 91.1%, Kirkland 76.0%, Redmond 91.7%, Renton 88.2%, Shoreline 76.6%.
+Price range: each city's range is re-sized each month on that city's latest misses (as many as its calibration sales), with a self-correcting level: after each month the level rises if more than 20% of that month's sales fell outside, and falls if fewer (step 0.002 per sale, the step chosen for Portland). In a replay the model was retrained each month on every earlier sale, and each month's range used only earlier sales. Cities with fewer than 50 calibration sales use the shared range of plus or minus 15.1%, which held 78.3% of all test sales.
+
+Coverage per city with a range sized once on its own calibration sales: Seattle 78.8%, Auburn 89.8%, Bellevue 75.5%, Kent 73.0%, Kirkland 81.7%, Redmond 80.3%, Renton 74.8%, Shoreline 73.7%. With one shared range for every city: Seattle 73.3%, Auburn 94.4%, Bellevue 78.1%, Kent 91.1%, Kirkland 76.0%, Redmond 91.7%, Renton 88.2%, Shoreline 76.6%.
 
 The app serves this model in the seven cities. Seattle keeps its own model, which was slightly better there (see evaluation.md).

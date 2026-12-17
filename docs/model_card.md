@@ -186,10 +186,11 @@ on houses. Much of a house's price comes from its interior, which no street phot
   width, and coverage is measured on the test split. Each Seattle model has its own range (house
   record: plus or minus 18.4%; with a photo: plus or minus 17.3%; location only: plus or minus
   38.0%). The details are in evaluation.md under "Prediction range".
-- **Other King County cities:** each city's range is sized on that city's own calibration sales (a
-  city with fewer than 50 uses the shared range). On each city's newest sales it held between 73.0%
-  (Kent) and 89.8% (Auburn), against 73.3% to 94.4% with one shared range; details in
-  king_county_local_evaluation.md.
+- **Other King County cities:** each city's range is re-sized each month on that city's latest
+  misses, with the same self-correcting level as Portland (a city with fewer than 50 calibration sales
+  uses the shared range). In a month-by-month replay of each city's newest sales it held between
+  75.2% (Kent) and 82.1% (Auburn), against 73.0% to 89.8% for a range sized once on each city's
+  calibration sales; details in king_county_local_evaluation.md.
 - **San Francisco buy price:** plus or minus 30.9%, sized on 84 calibration sales, held 84.5% of the
   168 test sales (resampling range 78.6% to 89.9%).
 - **Portland buy price:** one width per predicted-price group, re-sized each month on the latest 3,370

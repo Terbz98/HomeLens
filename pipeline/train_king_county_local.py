@@ -39,6 +39,7 @@ ARTIFACT_FILE = "king_county_local.joblib"
 # Each city's price range is sized on that city's own calibration sales; a city with fewer uses the shared range.
 MIN_CITY_CALIBRATION = 50
 CITIES = ["Auburn", "Bellevue", "Kent", "Kirkland", "Redmond", "Renton", "Shoreline"]
+ADAPTIVE_STEP = 0.002   # the step chosen for Portland (pipeline/train_portland.py), not tuned again here
 
 
 def load(processed: Path):
@@ -60,6 +61,48 @@ def _median_pct(pred, y):
 def _metrics(pred, y) -> Dict:
     return {"n": int(len(y)), "mae": round(float(np.mean(np.abs(pred - y))), 2),
             "median_percent_error": _median_pct(pred, y)}
+
+
+def self_correcting_ranges(ev: Dict, target: float = train.INTERVAL_TARGET, step: float = ADAPTIVE_STEP) -> Dict:
+    """Per city: a range re-sized each month on that city's latest misses, with a self-correcting level.
+
+    Replays the months from the first validation month on: each month the model is retrained on every earlier
+    sale (older sales included) and predicts that month, so every miss is on sales the model had not seen. A
+    city's range for a month uses only its latest misses from before that month, as many as its calibration
+    sales, at the city's current level. After the month the level moves by `step` per sale: up when more than
+    20% of that month's sales fell outside, down when fewer (the same rule as Portland).
+    """
+    masks, X, y, d = ev["masks"], ev["X"], ev["y"], ev["df"]
+    date = pd.to_datetime(d["record_date"]).to_numpy()
+    month = pd.PeriodIndex(date, freq="M")
+    extra = d["_extra"].to_numpy(dtype=bool) if "_extra" in d else np.zeros(len(y), dtype=bool)
+    replayed = (month >= month[masks["val"]].min()) & ~extra
+    predicted = np.full(len(y), np.nan)
+    for mon in sorted(set(month[replayed])):
+        now, before = replayed & (month == mon), date < np.datetime64(mon.start_time)
+        predicted[now] = ev["make"]().fit(X[before], y[before]).predict(X[now])
+    misses = np.abs(y - predicted) / predicted
+    city = d["city"].to_numpy()
+    out = {}
+    for name in sorted(set(city[replayed])):
+        n = int((masks["cal"] & (city == name)).sum())
+        if n < MIN_CITY_CALIBRATION:
+            continue
+        order = np.where(replayed & (city == name))[0]
+        order = order[np.argsort(date[order], kind="stable")]
+        level, inside = target, np.zeros(len(y), dtype=bool)
+        for mon in sorted(set(month[order])):
+            recent = order[date[order] < np.datetime64(mon.start_time)][-n:]
+            if len(recent) < n:
+                continue
+            now = replayed & (city == name) & (month == mon)
+            inside[now] = misses[now] <= train.conformal_quantile(misses[recent], min(max(level, 0.5), 0.999))
+            level += step * float(np.sum(target - inside[now]))
+        level_now = min(max(level, 0.5), 0.999)
+        out[name] = {"range_half_width": train.conformal_quantile(misses[order[-n:]], level_now),
+                     "coverage_on_test": float(np.mean(inside[masks["test"] & (city == name)])),
+                     "level_now": round(level_now, 4)}
+    return out
 
 
 def evaluate_and_train(sales, features, history, index, parcels=None):
@@ -92,6 +135,7 @@ def evaluate_and_train(sales, features, history, index, parcels=None):
     pred_cal = ev["model"].predict(ev["X"][cal])
     y_cal = ev["y"][cal]
     city_cal = ev["df"]["city"].to_numpy()[cal]
+    adaptive = self_correcting_ranges(ev)
     per_city = {}
     for city in ["Seattle"] + CITIES:
         m = (rows["city"] == city).to_numpy()
@@ -99,11 +143,16 @@ def evaluate_and_train(sales, features, history, index, parcels=None):
         c = city_cal == city
         own = (train.conformal_quantile(np.abs(y_cal[c] - pred_cal[c]) / pred_cal[c], train.INTERVAL_TARGET)
                if c.sum() >= MIN_CITY_CALIBRATION else None)
-        half = own if own is not None else shared
+        fixed = own if own is not None else shared
+        a = adaptive.get(city)
+        half = a["range_half_width"] if a else fixed
         per_city[city] = {
             "calibration_sales": int(c.sum()),
             "range_half_width": round(half, 4) if half else None,
-            "range_sized_on": "this city's calibration sales" if own is not None else "all calibration sales",
+            "range_sized_on": ("this city's latest misses, self-correcting level %.1f%%" % (100 * a["level_now"])
+                               if a else "all calibration sales"),
+            "range_coverage_sized_once": (round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= fixed)), 4)
+                                          if fixed else None),
             "range_coverage_with_shared_range": (round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= shared)), 4)
                                                  if shared else None),
             "test_sales": int(m.sum()),
@@ -111,7 +160,8 @@ def evaluate_and_train(sales, features, history, index, parcels=None):
             "king_county_model": _metrics(pred[m], y[m]),
             "seattle_only_model": _metrics(pred_seattle_only[m], y[m]),
             "zillow_zip_value_same_month": _metrics(zillow[z], y[z]),
-            "range_coverage_on_test": (round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= half)), 4)
+            "range_coverage_on_test": (round(a["coverage_on_test"], 4) if a else
+                                       round(float(np.mean(np.abs(y[m] - pred[m]) / pred[m] <= half)), 4)
                                        if half else None),
         }
     report["row_counts"] = counts
@@ -161,11 +211,18 @@ def render(report: Dict) -> str:
     interval = report["interval"]
     lines += ["", "Each cell is the median % error, with the average dollar error in brackets.", ""]
     if "relative_half_width" in interval:
-        lines += ["Price range: each city's range is sized on that city's own calibration sales (cities with fewer "
-                  "than %d use the shared range of plus or minus %.1f%%, which held %.1f%% of all test sales). With "
-                  "one shared range for every city, coverage per city was: %s." % (
-                      MIN_CITY_CALIBRATION, 100 * interval["relative_half_width"],
-                      100 * interval["measured_coverage_on_test"],
+        lines += ["Price range: each city's range is re-sized each month on that city's latest misses (as many as "
+                  "its calibration sales), with a self-correcting level: after each month the level rises if more "
+                  "than 20%% of that month's sales fell outside, and falls if fewer (step %g per sale, the step "
+                  "chosen for Portland). In a replay the model was retrained each month on every earlier sale, and "
+                  "each month's range used only earlier sales. Cities with fewer than %d calibration sales use the "
+                  "shared range of plus or minus %.1f%%, which held %.1f%% of all test sales." % (
+                      ADAPTIVE_STEP, MIN_CITY_CALIBRATION, 100 * interval["relative_half_width"],
+                      100 * interval["measured_coverage_on_test"]), "",
+                  "Coverage per city with a range sized once on its own calibration sales: %s. With one shared range "
+                  "for every city: %s." % (
+                      ", ".join("%s %.1f%%" % (c, 100 * r["range_coverage_sized_once"])
+                                for c, r in report["per_city"].items() if r["range_coverage_sized_once"] is not None),
                       ", ".join("%s %.1f%%" % (c, 100 * r["range_coverage_with_shared_range"])
                                 for c, r in report["per_city"].items())), ""]
     lines += ["The app serves this model in the seven cities. Seattle keeps its own model, which was slightly "
