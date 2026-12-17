@@ -192,9 +192,11 @@ on houses. Much of a house's price comes from its interior, which no street phot
   king_county_local_evaluation.md.
 - **San Francisco buy price:** plus or minus 30.9%, sized on 84 calibration sales, held 84.5% of the
   168 test sales (resampling range 78.6% to 89.9%).
-- **Portland buy price:** plus or minus 17.0%, held 74.7% of the test sales, short of the 80% target.
-  Ranges sized per price band and a drift correction estimated on earlier periods were tried; neither
-  brought it to 80% (75.5% each), so the measured figure is shown.
+- **Portland buy price:** one width per predicted-price group, re-sized each month on the latest 3,370
+  misses (now plus or minus 20.1% to 22.9%). In a month-by-month replay of the test sales, with the
+  model retrained each month and each range sized only on earlier sales, it held 78.2%, against 74.7%
+  for one width sized once. It stays short of the 80% target because the 2026 sales were harder to
+  predict; details in portland_evaluation.md.
 - **Rents and area-level figures:** no range. There are no per-house rent labels to check one against.
 - **Furnished numbers:** no range. They add an assumption, not a prediction.
 

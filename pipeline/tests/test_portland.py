@@ -112,14 +112,15 @@ class Area:
 
 def test_training_beats_the_area_average_and_never_tests_on_a_trained_house(tmp_path):
     rng = np.random.default_rng(0)
-    n = 700
+    n = 1100   # enough calibration sales (110) for a range
     table = pd.DataFrame({"property_id": ["pdx-R%d" % i for i in range(n)], "address": "1 N Test St", "zip": "97217",
                           "lat": rng.uniform(45.5, 45.6, n), "lon": rng.uniform(-122.7, -122.6, n),
                           "living_sqft": rng.uniform(800, 3500, n), "lot_sqft": 5000.0, "year_built": 1950.0,
                           "bedrooms": 3.0, "bathrooms": 2.0, "stories": 1.0, "height_ft": 15.0, "footprint_sqft": 1200.0})
     sales = table.assign(price_usd=250 * table["living_sqft"] * rng.normal(1, 0.05, n), synthetic=False,
                          record_date=pd.date_range("2022-01-01", periods=n).strftime("%Y-%m-%d"))
-    history = pd.DataFrame({"zip": ["97217"], "month": ["2023-11"], "zhvi_usd": [500000.0]})
+    months = pd.period_range("2022-01", "2025-01", freq="M").astype(str)
+    history = pd.DataFrame({"zip": "97217", "month": months, "zhvi_usd": 500000.0})
     houses, parcels = table[["property_id", *pdx.FEATURE_COLUMNS]], table[list(portland.PARCEL_COLUMNS)]
     bundle, report = train_portland.train_portland(sales, history, Area(), houses, parcels)
     test = report["test_comparison"]
@@ -128,7 +129,35 @@ def test_training_beats_the_area_average_and_never_tests_on_a_trained_house(tmp_
     assert report["splits"]["train"]["to"] < report["splits"]["test"]["from"]
     assert report["all_current_houses"]["n"] == n
     assert bundle["synthetic_training_data"] is False and "_eval" not in bundle["house"]
+    interval = bundle["house"]["interval"]
+    assert "re-sized monthly" in interval["method"] and len(interval["price_groups"]) == 4
+    assert interval["price_groups"][-1]["up_to_usd"] is None and 0 < interval["measured_coverage_on_test"] <= 1
     train_portland.write_markdown(report, {"sales": n}, tmp_path / "doc.md")
-    assert "Portland house model" in (tmp_path / "doc.md").read_text(encoding="utf-8")
+    doc = (tmp_path / "doc.md").read_text(encoding="utf-8")
+    assert "Portland house model" in doc and "re-sized each month" in doc
     with pytest.raises(ValueError):
         train_portland.train_portland(sales.assign(synthetic=True), history, Area(), houses, parcels)
+
+
+def test_a_months_range_uses_only_earlier_misses():
+    # Misses grow ten times in the last month; a range sized only on earlier months must miss most of it.
+    n = 400
+    date = pd.date_range("2024-01-01", periods=n, freq="D")
+    X = np.column_stack([np.arange(n), np.zeros(n), np.zeros(n)]).astype(float)
+    noise = np.where(date >= "2025-01-01", 0.5, 0.05) * np.where(np.arange(n) % 2, 1, -1)
+
+    class One:
+        def fit(self, X, y):
+            return self
+
+        def predict(self, X):
+            return np.full(len(X), 100.0)
+
+    masks = {"cal": (date >= "2024-07-01") & (date < "2024-10-01"), "test": date >= "2024-10-01"}
+    evaluation = {"masks": masks, "X": X, "y": 100.0 * (1 + noise), "make": One,
+                  "df": pd.DataFrame({"record_date": date})}
+    out = train_portland.recent_ranges(evaluation, {"target_coverage": 0.8, "measured_coverage_on_test": 0.0},
+                                       groups=1)
+    january = (date[masks["test"]] >= "2025-01-01") & (date[masks["test"]] < "2025-02-01")
+    assert out["measured_coverage_on_test"] == pytest.approx(1 - january.mean(), abs=0.01)   # February has caught up
+    assert out["relative_half_width"] == pytest.approx(0.5)     # the served range has caught up

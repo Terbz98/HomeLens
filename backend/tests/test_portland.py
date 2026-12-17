@@ -84,6 +84,17 @@ def test_matched_house_gets_its_own_price(app):
     assert "area-level figure" not in text and "King County" not in text
 
 
+def test_each_price_group_gets_its_own_range_width():
+    spec = {"relative_half_width": 0.2, "target_coverage": 0.8, "measured_coverage_on_test": 0.78, "method": "test",
+            "price_groups": [{"up_to_usd": 500_000, "relative_half_width": 0.1},
+                             {"up_to_usd": None, "relative_half_width": 0.3}]}
+    assert PortlandEstimator._range_for(400_000, spec)["relative_half_width"] == 0.1
+    assert PortlandEstimator._range_for(500_000, spec)["relative_half_width"] == 0.1
+    assert PortlandEstimator._range_for(900_000, spec)["relative_half_width"] == 0.3
+    plain = {k: v for k, v in spec.items() if k != "price_groups"}
+    assert PortlandEstimator._range_for(900_000, plain) is plain
+
+
 @pytest.mark.parametrize("changes", [
     {"property_id": None},                                        # no house matched
     {"property_id": IDS[1], "lat": COORDS["lat"] + 0.0003},       # its record has no living area

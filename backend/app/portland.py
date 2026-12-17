@@ -113,6 +113,14 @@ class PortlandEstimator(Estimator):
         return self._per_house(result, _round_to(price, 1000), record, lat, lon, metro_id)
 
     @staticmethod
+    def _range_for(buy: int, spec: Optional[Dict]) -> Optional[Dict]:
+        """The width of this house's predicted-price group, when the model has one per group."""
+        if not spec or not spec.get("price_groups"):
+            return spec
+        group = next(g for g in spec["price_groups"] if g["up_to_usd"] is None or buy <= g["up_to_usd"])
+        return dict(spec, relative_half_width=group["relative_half_width"])
+
+    @staticmethod
     def _typical_miss(sale: Dict) -> Optional[float]:
         miss = sale.get("test_median_percent_error")
         return round(100 * miss, 2) if miss is not None else None
@@ -120,7 +128,7 @@ class PortlandEstimator(Estimator):
     def _per_house(self, result: Dict, buy: int, record: Dict, lat: float, lon: float, metro_id: Optional[str]) -> Dict:
         """Replace the four area-level cards with this house's own numbers."""
         sale = self.portland["house"]
-        interval = self._interval(buy, sale["interval"])
+        interval = self._interval(buy, self._range_for(buy, sale["interval"]))
         note = ("About %.0f%% of test houses sold inside a range this wide."
                 % (100 * sale["interval"]["measured_coverage_on_test"]) if interval else NO_RANGE_FEW_ROWS)
         facts = "Predicted for this house from real Portland sale records. Inputs: its location and its house record (%s)."

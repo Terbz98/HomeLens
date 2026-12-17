@@ -23,7 +23,7 @@ from core import portland as pdx
 from core.paths import PROCESSED_DIR, RAW_DIR, REAL_MODEL_DIR, REPORTS_DIR, ROOT
 from pipeline.build_dataset import read_zillow_zip_file
 from pipeline.portland import ROOMS_SOURCE, SOURCE
-from pipeline.train import compare_errors, error_metrics, train_sale_model
+from pipeline.train import compare_errors, conformal_quantile, error_metrics, train_sale_model
 
 DOC_PATH = ROOT / "docs" / "portland_evaluation.md"
 ZILLOW_ZIP_FILE = "Zip_zhvi_uc_sfr_tier_0.33_0.67_sm_sa_month.csv"
@@ -55,6 +55,52 @@ def scores(actual: np.ndarray, prediction: np.ndarray) -> Dict:
     return {**error_metrics(y, p), "median_percent_error": round(100 * float(np.median(np.abs(p - y) / y)), 2)}
 
 
+def group_widths(misses: np.ndarray, predicted: np.ndarray, target: float, groups: int):
+    """Cut points between predicted-price groups, and each group's 80% range width."""
+    edges = np.quantile(predicted, np.arange(1, groups) / groups)
+    group = np.searchsorted(edges, predicted)
+    return edges, np.array([conformal_quantile(misses[group == i], target) for i in range(groups)])
+
+
+def recent_ranges(evaluation: Dict, interval: Dict, groups: int = 4) -> Dict:
+    """Range widths re-sized each month on the latest misses, one width per predicted-price group.
+
+    Replays the months from the first calibration month on: each month the model is retrained on every earlier
+    sale and predicts that month, so every miss is on sales the model had not seen. A test month's range uses
+    only the latest misses from before that month (as many as the calibration set). The served range uses the
+    latest misses of all. Groups use the predicted price because the real price is unknown when the app runs.
+    """
+    masks, X, y, make = evaluation["masks"], evaluation["X"], evaluation["y"], evaluation["make"]
+    date = pd.to_datetime(evaluation["df"]["record_date"]).to_numpy()
+    month = pd.PeriodIndex(date, freq="M")
+    replayed = month >= month[masks["cal"]].min()
+    predicted = np.full(len(y), np.nan)
+    for mon in sorted(set(month[replayed])):
+        now, before = month == mon, date < np.datetime64(mon.start_time)
+        predicted[now] = make().fit(X[before], y[before]).predict(X[now])
+    misses = np.abs(y - predicted) / predicted
+    n, target, test = int(masks["cal"].sum()), interval["target_coverage"], masks["test"]
+    order = np.where(replayed)[0]
+    order = order[np.argsort(date[order], kind="stable")]
+    inside, group = np.zeros(len(y), dtype=bool), np.zeros(len(y), dtype=int)
+    for mon in sorted(set(month[test])):
+        now = test & (month == mon)
+        recent = order[date[order] < np.datetime64(mon.start_time)][-n:]
+        edges, widths = group_widths(misses[recent], predicted[recent], target, groups)
+        group[now] = np.searchsorted(edges, predicted[now])
+        inside[now] = misses[now] <= widths[group[now]]
+    latest = order[-n:]
+    edges, widths = group_widths(misses[latest], predicted[latest], target, groups)
+    return dict(interval, method="split conformal on relative error, re-sized monthly on the latest misses",
+                relative_half_width=round(conformal_quantile(misses[latest], target), 4),
+                measured_coverage_on_test=round(float(inside[test].mean()), 4),
+                one_width_coverage_on_test=interval["measured_coverage_on_test"], n_latest_misses=n,
+                price_groups=[{"up_to_usd": round(float(edges[i])) if i < groups - 1 else None,
+                               "relative_half_width": round(float(widths[i]), 4),
+                               "measured_coverage_on_test": round(float(inside[test & (group == i)].mean()), 4)}
+                              for i in range(groups)])
+
+
 def price_bands(y: np.ndarray, house: np.ndarray, area: np.ndarray) -> Dict:
     """Test error in four equal groups of houses, cheapest to dearest."""
     edges = np.quantile(y, [0.25, 0.5, 0.75])
@@ -84,6 +130,8 @@ def train_portland(sales: pd.DataFrame, history: pd.DataFrame, area_model, house
     chosen = min(validation, key=validation.get)
     artifact, report = trained[chosen]
     evaluation = artifact.pop("_eval")
+    if "relative_half_width" in (artifact["interval"] or {}):
+        artifact["interval"] = report["interval"] = recent_ranges(evaluation, artifact["interval"])
 
     # Step 2: compare on the untouched test sales.
     mask = evaluation["masks"]["test"]
@@ -105,7 +153,7 @@ def train_portland(sales: pd.DataFrame, history: pd.DataFrame, area_model, house
         report["house_model_versus_" + name] = versus
     report["test_by_price"] = price_bands(y, predictions["house_model"], predictions["current_area_estimate"])
     # The calibrated half-width was sized on sales just before the test period.
-    report["interval_note"] = "coverage measured on sales newer than the ones used to size the range"
+    report["interval_note"] = "coverage measured month by month on the test sales, each month sized only on earlier sales"
 
     # Step 3: how different are the answers across the city's houses today?
     table = parcels.merge(houses, on="property_id", validate="one_to_one")
@@ -159,7 +207,24 @@ def write_markdown(report: Dict, counts: Dict, path: Path = DOC_PATH) -> None:
                      % (text, _usd(c["mae_lowered_by_usd"]), _usd(c["range_95_usd"][0]), _usd(c["range_95_usd"][1]),
                         c["verdict"]))
         lines.append("")
-    if "relative_half_width" in interval:
+    if "price_groups" in interval:
+        lines += ["Prediction range: one width per predicted-price group, re-sized each month on the latest %s "
+                  "misses. In a replay of the test months the model was retrained each month on every earlier sale, "
+                  "and each month's range used only misses from before that month. Target coverage %.0f%%, measured "
+                  "on test %.1f%%. One width sized once on the calibration sales held %.1f%%." % (
+                      format(interval["n_latest_misses"], ","), 100 * interval["target_coverage"],
+                      100 * interval["measured_coverage_on_test"], 100 * interval["one_width_coverage_on_test"]), "",
+                  "Served range, from the latest misses:", "",
+                  "| Predicted price | Range | Test sales inside (replay) |", "|---|---:|---:|"]
+        low = 0
+        for g in interval["price_groups"]:
+            span = ("%s to %s" % (_usd(low), _usd(g["up_to_usd"])) if g["up_to_usd"] is not None
+                    else "above %s" % _usd(low))
+            lines.append("| %s | plus or minus %.1f%% | %.1f%% |" % (span, 100 * g["relative_half_width"],
+                                                                    100 * g["measured_coverage_on_test"]))
+            low = g["up_to_usd"]
+        lines.append("")
+    elif "relative_half_width" in interval:
         lines += ["Prediction range: plus or minus %.1f%%. Target coverage %.0f%%, measured on test %.1f%% (%s)."
                   % (100 * interval["relative_half_width"], 100 * interval["target_coverage"],
                      100 * interval["measured_coverage_on_test"], report["interval_note"]), ""]
